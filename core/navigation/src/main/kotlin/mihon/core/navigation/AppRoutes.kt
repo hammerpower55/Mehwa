@@ -39,6 +39,16 @@ data class GlobalSearchRoute(
 ) : NavKey
 
 @Serializable
+data class RecommendationDetailsRoute(
+    val anilistId: Int,
+    val malId: Int? = null,
+    val initialTitle: String? = null,
+    val initialCoverUrl: String? = null,
+    val matchPercent: Int? = null,
+    val matchReasons: List<String> = emptyList(),
+) : NavKey
+
+@Serializable
 data object UpcomingRoute : NavKey
 
 @Serializable

@@ -37,14 +37,14 @@ class MyAnimeListApi(
     private val json: Json,
 ) {
 
-    private val authClient = client.newBuilder().addInterceptor(interceptor).build()
+    internal val authClient = client.newBuilder().addInterceptor(interceptor).build()
 
-    suspend fun getAccessToken(authCode: String): MALOAuth {
+    suspend fun getAccessToken(authCode: String, persistedVerifier: String = codeVerifier): MALOAuth {
         return withContext(Dispatchers.IO) {
             val formBody: RequestBody = FormBody.Builder()
                 .add("client_id", CLIENT_ID)
                 .add("code", authCode)
-                .add("code_verifier", codeVerifier)
+                .add("code_verifier", persistedVerifier.ifBlank { codeVerifier })
                 .add("grant_type", "authorization_code")
                 .build()
             with(json) {
@@ -278,9 +278,10 @@ class MyAnimeListApi(
 
         private var codeVerifier: String = ""
 
-        fun authUrl(): Uri = "$BASE_OAUTH_URL/authorize".toUri().buildUpon()
+        fun authUrl(codeChallenge: String = getPkceChallengeCode()): Uri = "$BASE_OAUTH_URL/authorize".toUri()
+            .buildUpon()
             .appendQueryParameter("client_id", CLIENT_ID)
-            .appendQueryParameter("code_challenge", getPkceChallengeCode())
+            .appendQueryParameter("code_challenge", codeChallenge)
             .appendQueryParameter("response_type", "code")
             .build()
 

@@ -34,7 +34,7 @@ class AnilistApi(
     interceptor: AnilistInterceptor,
 ) {
 
-    private val authClient = client.newBuilder()
+    internal val authClient = client.newBuilder()
         .addInterceptor(interceptor)
         .rateLimit(permits = 25, period = 1.minutes)
         .build()

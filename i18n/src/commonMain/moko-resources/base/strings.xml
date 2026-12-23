@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">Mihon</string>
+    <string name="app_name" translatable="false">Mehwa</string>
 
     <!-- Generic strings -->
     <string name="on">On</string>
@@ -1109,4 +1109,60 @@
     <string name="donationCampaign.paragraph3">Regardless, Mihon will continue to be maintained by me and the volunteers, and it will stay open source.</string>
     <string name="donationCampaign.contactPlatform">Discord</string>
     <string name="donationCampaign.dismiss">Dismiss</string>
+
+    <string name="label_recommendations">Discover</string>
+    <string name="recommendations_title">Discover</string>
+    <string name="recommendations_search_hint">Search manhwa or manga…</string>
+    <string name="recommendations_origin_manhwa">Manhwa</string>
+    <string name="recommendations_origin_manga">Manga</string>
+    <string name="recommendations_origin_all">All</string>
+    <string name="recommendations_origin_manhua">Manhua</string>
+    <string name="recommendations_mode_for_you">For You</string>
+    <string name="recommendations_mode_browse">Top Rated</string>
+    <string name="recommendations_mode_reviews">Reviews</string>
+    <string name="recommendations_sort_title">Sort by</string>
+    <string name="recommendations_sort_best_match">Best Match</string>
+    <string name="recommendations_sort_top_rated">Highest Rated</string>
+    <string name="recommendations_sort_most_popular">Most Popular</string>
+    <string name="recommendations_sort_trending">Trending Now</string>
+    <string name="recommendations_sort_most_favorited">Most Favorited</string>
+    <string name="recommendations_sort_newest">Newest</string>
+    <string name="recommendations_accounts_title">Connected Trackers</string>
+    <string name="recommendations_accounts_subtitle">Connect AniList or MyAnimeList to get personalized recommendations from what you read, watch, and rate.</string>
+    <string name="recommendations_accounts_connected_as">Connected as %1$s</string>
+    <string name="recommendations_accounts_connected">Connected</string>
+    <string name="recommendations_accounts_not_connected">Not connected</string>
+    <string name="recommendations_connect_anilist">Connect AniList</string>
+    <string name="recommendations_connect_mal">Connect MyAnimeList</string>
+    <string name="recommendations_manage_accounts">Accounts</string>
+    <string name="recommendations_refresh">Refresh</string>
+    <string name="recommendations_match_percent">%1$d%% match</string>
+    <string name="recommendations_ratings_count">%1$s ratings</string>
+    <string name="recommendations_accurate_rating">Accurate Star Rating</string>
+    <string name="recommendations_score_distribution">Score Distribution</string>
+    <string name="recommendations_why_recommended">Why this is recommended</string>
+    <string name="recommendations_synopsis">Synopsis</string>
+    <string name="recommendations_reviews_section">Reviews (%1$d)</string>
+    <string name="recommendations_reviews_empty">No reviews available yet for this title.</string>
+    <string name="recommendations_review_spoiler_warning">Contains spoilers — tap to reveal</string>
+    <string name="recommendations_review_read_more">Read full review</string>
+    <string name="recommendations_review_show_less">Show less</string>
+    <string name="recommendations_review_helpful">%1$d helpful</string>
+    <string name="recommendations_review_sort_helpful">Most helpful</string>
+    <string name="recommendations_review_sort_score">Highest score</string>
+    <string name="recommendations_review_sort_newest">Newest</string>
+    <string name="recommendations_similar_titles">Similar Titles</string>
+    <string name="recommendations_find_in_app">Find &amp; Read in Mehwa</string>
+    <string name="recommendations_open_anilist">AniList</string>
+    <string name="recommendations_open_mal">MyAnimeList</string>
+    <string name="recommendations_load_more">Load more</string>
+    <string name="recommendations_empty_catalog">No titles found for your current filters.</string>
+    <string name="recommendations_empty_reviews">No reviews found for this filter yet.</string>
+    <string name="recommendations_error_load">Failed to load recommendations. Tap retry to try again.</string>
+    <string name="recommendations_all_genres">All Genres</string>
+    <string name="recommendations_chapters_count">%1$d ch</string>
+    <string name="pref_auto_detect_webtoon_mode">Auto-detect Manhwa/Webtoon mode</string>
+    <string name="pref_auto_detect_webtoon_mode_summary">Automatically use Webtoon reading mode for Manhwa, Manhua, and Long Strip titles</string>
+    <string name="pref_show_updates_tab">Show Updates tab</string>
+    <string name="pref_show_history_tab">Show History tab</string>
 </resources>

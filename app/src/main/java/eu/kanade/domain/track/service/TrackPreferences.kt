@@ -62,4 +62,9 @@ class TrackPreferences(
         "pref_auto_update_manga_on_mark_read",
         AutoTrackState.ALWAYS,
     )
+
+    val myAnimeListCodeVerifier: Preference<String> = preferenceStore.getString(
+        Preference.privateKey("mal_pkce_code_verifier"),
+        "",
+    )
 }

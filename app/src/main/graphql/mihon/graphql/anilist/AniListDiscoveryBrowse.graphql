@@ -1,0 +1,26 @@
+query AniListDiscoveryBrowse(
+  $page: Int!,
+  $perPage: Int!,
+  $countryOfOrigin: CountryCode,
+  $search: String,
+  $genre: String,
+  $sort: [MediaSort],
+) {
+  Page(page: $page, perPage: $perPage) {
+    pageInfo {
+      currentPage
+      hasNextPage
+    }
+    media(
+      type: MANGA,
+      format_not_in: [NOVEL],
+      countryOfOrigin: $countryOfOrigin,
+      search: $search,
+      genre: $genre,
+      isAdult: false,
+      sort: $sort,
+    ) {
+      ...DiscoveryMediaFragment
+    }
+  }
+}

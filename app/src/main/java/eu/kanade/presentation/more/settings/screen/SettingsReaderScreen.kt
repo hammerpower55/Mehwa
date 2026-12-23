@@ -38,6 +38,11 @@ data object SettingsReaderScreen : SearchableSettings {
                     .associate { it.flagValue to stringResource(it.stringRes) },
                 title = stringResource(MR.strings.pref_viewer_type),
             ),
+            Preference.PreferenceItem.SwitchPreference(
+                preference = readerPref.autoDetectWebtoonMode,
+                title = stringResource(MR.strings.pref_auto_detect_webtoon_mode),
+                subtitle = stringResource(MR.strings.pref_auto_detect_webtoon_mode_summary),
+            ),
             Preference.PreferenceItem.ListPreference(
                 preference = readerPref.doubleTapAnimSpeed,
                 entries = mapOf(

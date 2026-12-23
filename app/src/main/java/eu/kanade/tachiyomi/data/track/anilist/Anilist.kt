@@ -238,8 +238,9 @@ class Anilist(
             scorePreference.set(currentUser.scoreFormat)
             saveDisplayUsername(currentUser.name)
             saveCredentials(currentUser.id.toString(), oauth.accessToken)
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
             logout()
+            throw e
         }
     }
 
@@ -260,4 +261,6 @@ class Anilist(
             null
         }
     }
+
+    internal fun getAuthenticatedClient() = api.authClient
 }

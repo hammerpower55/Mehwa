@@ -45,6 +45,7 @@ import eu.kanade.tachiyomi.ui.stats.StatsScreen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import mihon.feature.migration.config.MigrationConfigScreen
 import mihon.feature.migration.list.MigrationListScreen
+import mihon.feature.recommendation.RecommendationDetailsScreen
 import mihon.feature.support.SupportUsScreen
 import mihon.feature.upcoming.UpcomingScreen
 
@@ -82,6 +83,10 @@ fun EntryProviderScope<NavKey>.appEntries() {
 
     entry<GlobalSearchRoute> { route ->
         GlobalSearchScreen(route.searchQuery, route.extensionFilter)
+    }
+
+    entry<RecommendationDetailsRoute> { route ->
+        RecommendationDetailsScreen(route)
     }
 
     entry<UpcomingRoute> {

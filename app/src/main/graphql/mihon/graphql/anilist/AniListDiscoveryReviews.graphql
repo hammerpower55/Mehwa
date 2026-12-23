@@ -1,0 +1,41 @@
+query AniListDiscoveryReviews(
+  $page: Int!,
+  $perPage: Int!,
+) {
+  Page(page: $page, perPage: $perPage) {
+    pageInfo {
+      currentPage
+      hasNextPage
+    }
+    reviews(mediaType: MANGA, sort: [RATING_DESC]) {
+      id
+      summary
+      body(asHtml: false)
+      rating
+      ratingAmount
+      score
+      siteUrl
+      createdAt
+      user {
+        name
+        avatar {
+          medium
+        }
+      }
+      media {
+        id
+        idMal
+        countryOfOrigin
+        format
+        title {
+          english
+          userPreferred
+        }
+        coverImage {
+          extraLarge
+          large
+        }
+      }
+    }
+  }
+}

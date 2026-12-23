@@ -823,7 +823,11 @@ class ReaderViewModel(
      * Returns the viewer position used by this manga or the default one.
      */
     fun getMangaReadingMode(resolveDefault: Boolean = true): Int {
-        val default = readerPreferences.defaultReadingMode.get()
+        val default = ReadingMode.resolveDefaultForGenres(
+            genres = manga?.genre,
+            defaultMode = readerPreferences.defaultReadingMode.get(),
+            autoDetectWebtoon = readerPreferences.autoDetectWebtoonMode.get(),
+        )
         val readingMode = ReadingMode.fromPreference(manga?.readingMode?.toInt())
         return when {
             resolveDefault && readingMode == ReadingMode.DEFAULT -> default

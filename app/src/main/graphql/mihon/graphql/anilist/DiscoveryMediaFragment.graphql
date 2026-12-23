@@ -1,0 +1,41 @@
+fragment DiscoveryMediaFragment on Media {
+  id
+  idMal
+  title {
+    romaji
+    english
+    userPreferred
+  }
+  synonyms
+  coverImage {
+    extraLarge
+    large
+  }
+  bannerImage
+  countryOfOrigin
+  format
+  status
+  chapters
+  startDate {
+    year
+  }
+  genres
+  tags {
+    name
+    rank
+    isMediaSpoiler
+    isGeneralSpoiler
+  }
+  description(asHtml: false)
+  averageScore
+  meanScore
+  popularity
+  favourites
+  siteUrl
+  stats {
+    scoreDistribution {
+      score
+      amount
+    }
+  }
+}

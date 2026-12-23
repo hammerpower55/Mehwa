@@ -24,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,12 +56,14 @@ import mihon.core.navigation.NavigatorDisplay
 import mihon.core.navigation.predictiveBackPop
 import mihon.core.navigation.rememberNavigator
 import mihon.core.navigation.rememberPredictiveBackNavEntryDecorator
+import mihon.feature.recommendation.RecommendationsTab
 import mihon.presentation.core.util.isTabletUi
 import soup.compose.material.motion.animation.materialFadeThroughIn
 import soup.compose.material.motion.animation.materialFadeThroughOut
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.util.collectAsState
 
 @Serializable
 sealed interface TopLevelRoute : NavKey {
@@ -121,6 +124,22 @@ sealed interface TopLevelRoute : NavKey {
     }
 
     @Serializable
+    data object Recommendations : TopLevelRoute {
+        @Composable
+        override fun options(isSelected: Boolean): TabOptions {
+            val iconRes = if (isSelected) {
+                R.drawable.ic_recommendations_filled_24dp
+            } else {
+                R.drawable.ic_recommendations_outline_24dp
+            }
+            return TabOptions(
+                title = stringResource(MR.strings.label_recommendations),
+                icon = painterResource(iconRes),
+            )
+        }
+    }
+
+    @Serializable
     data object More : TopLevelRoute {
         @Composable
         override fun options(isSelected: Boolean): TabOptions {
@@ -158,6 +177,25 @@ fun HomeScreen() {
         }
     }
 
+    val context = LocalContext.current
+    val uiPreferences = remember { context.appGraph.uiPreferences }
+    val showUpdatesTab by uiPreferences.showUpdatesTab.collectAsState()
+    val showHistoryTab by uiPreferences.showHistoryTab.collectAsState()
+    val visibleTabs = remember(showUpdatesTab, showHistoryTab) {
+        TABS.filter { tab ->
+            when (tab) {
+                TopLevelRoute.Updates -> showUpdatesTab
+                TopLevelRoute.History -> showHistoryTab
+                else -> true
+            }
+        }
+    }
+    LaunchedEffect(visibleTabs) {
+        if (tabNavigator.current !in visibleTabs) {
+            tabNavigator.replaceAll(TopLevelRoute.Library)
+        }
+    }
+
     NavigationSuiteScaffold(
         navigationSuiteType = navigationSuiteType,
         state = navigationSuiteState,
@@ -167,7 +205,7 @@ fun HomeScreen() {
         ),
         navigationItemVerticalArrangement = Arrangement.Center,
         navigationItems = {
-            TABS.fastForEach { NavigationSuiteItem(it, tabNavigator, navigationSuiteType) }
+            visibleTabs.fastForEach { NavigationSuiteItem(it, tabNavigator, navigationSuiteType) }
         },
     ) {
         val tabStateHolder = rememberSaveableStateHolder()
@@ -201,6 +239,10 @@ fun HomeScreen() {
                     BrowseTab()
                 }
 
+                entry<TopLevelRoute.Recommendations> {
+                    RecommendationsTab()
+                }
+
                 entry<TopLevelRoute.More> {
                     MoreTab()
                 }
@@ -220,6 +262,7 @@ fun HomeScreen() {
                 if (it.toExtensions) resultEventBus.sendResult(BrowseShowExtensionsEvent)
                 TopLevelRoute.Browse
             }
+            TabEvent.Recommendations -> TopLevelRoute.Recommendations
             is TabEvent.More -> TopLevelRoute.More
         }
         tabNavigator.replaceAll(route)
@@ -331,6 +374,7 @@ sealed interface TabEvent {
     data object Updates : TabEvent
     data object History : TabEvent
     data class Browse(val toExtensions: Boolean = false) : TabEvent
+    data object Recommendations : TabEvent
     data class More(val toDownloads: Boolean) : TabEvent
 }
 
@@ -354,5 +398,6 @@ private val TABS: List<TopLevelRoute> = listOf(
     TopLevelRoute.Updates,
     TopLevelRoute.History,
     TopLevelRoute.Browse,
+    TopLevelRoute.Recommendations,
     TopLevelRoute.More,
 )

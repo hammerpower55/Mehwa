@@ -1,0 +1,50 @@
+query AniListUserMediaLists(
+  $userId: Int!,
+  $type: MediaType!,
+) {
+  MediaListCollection(
+    userId: $userId,
+    type: $type,
+    forceSingleCompletedList: true,
+  ) {
+    lists {
+      entries {
+        status
+        score(format: POINT_100)
+        media {
+          id
+          idMal
+          type
+          countryOfOrigin
+          title {
+            english
+            userPreferred
+          }
+          genres
+          tags {
+            name
+            rank
+            isMediaSpoiler
+          }
+          recommendations(sort: [RATING_DESC], page: 1, perPage: 8) {
+            nodes {
+              rating
+              mediaRecommendation {
+                ...DiscoveryMediaFragment
+              }
+            }
+          }
+          relations {
+            edges {
+              relationType(version: 3)
+              node {
+                type
+                ...DiscoveryMediaFragment
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

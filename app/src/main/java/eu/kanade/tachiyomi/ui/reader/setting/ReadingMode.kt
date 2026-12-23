@@ -69,7 +69,35 @@ enum class ReadingMode(
     companion object {
         const val MASK = 0x00000007
 
+        private val WEBTOON_GENRE_KEYWORDS = setOf(
+            "manhwa",
+            "webtoon",
+            "long strip",
+            "manhua",
+            "full color",
+        )
+
         fun fromPreference(preference: Int?): ReadingMode = entries.find { it.flagValue == preference } ?: DEFAULT
+
+        fun isWebtoonGenres(genres: List<String>?): Boolean {
+            if (genres.isNullOrEmpty()) return false
+            return genres.any { genre ->
+                val normalized = genre.trim().lowercase()
+                WEBTOON_GENRE_KEYWORDS.any { keyword -> normalized.contains(keyword) }
+            }
+        }
+
+        fun resolveDefaultForGenres(
+            genres: List<String>?,
+            defaultMode: Int,
+            autoDetectWebtoon: Boolean,
+        ): Int {
+            return if (autoDetectWebtoon && isWebtoonGenres(genres)) {
+                WEBTOON.flagValue
+            } else {
+                defaultMode
+            }
+        }
 
         fun isPagerType(preference: Int): Boolean {
             val mode = fromPreference(preference)

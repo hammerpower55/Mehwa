@@ -43,7 +43,14 @@ class TrackLoginActivity : BaseOAuthLoginActivity() {
 
     private suspend fun handleAniList(accessToken: String?) {
         if (accessToken != null) {
-            trackerManager.aniList.login(accessToken)
+            try {
+                trackerManager.aniList.login(accessToken)
+            } catch (e: Throwable) {
+                logcat(LogPriority.ERROR, e) { "AniList login failed" }
+                withContext(Dispatchers.Main) {
+                    this@TrackLoginActivity.toast(e.message ?: "AniList login failed", Toast.LENGTH_LONG)
+                }
+            }
         } else {
             trackerManager.aniList.logout()
         }
@@ -98,7 +105,14 @@ class TrackLoginActivity : BaseOAuthLoginActivity() {
 
     private suspend fun handleMyAnimeList(code: String?) {
         if (code != null) {
-            trackerManager.myAnimeList.login(code)
+            try {
+                trackerManager.myAnimeList.login(code)
+            } catch (e: Throwable) {
+                logcat(LogPriority.ERROR, e) { "MyAnimeList login failed" }
+                withContext(Dispatchers.Main) {
+                    this@TrackLoginActivity.toast(e.message ?: "MyAnimeList login failed", Toast.LENGTH_LONG)
+                }
+            }
         } else {
             trackerManager.myAnimeList.logout()
         }

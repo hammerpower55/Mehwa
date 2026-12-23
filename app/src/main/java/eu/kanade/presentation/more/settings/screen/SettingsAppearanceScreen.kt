@@ -155,6 +155,14 @@ data object SettingsAppearanceScreen : SearchableSettings {
                     preference = uiPreferences.imagesInDescription,
                     title = stringResource(MR.strings.pref_display_images_description),
                 ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = uiPreferences.showUpdatesTab,
+                    title = stringResource(MR.strings.pref_show_updates_tab),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = uiPreferences.showHistoryTab,
+                    title = stringResource(MR.strings.pref_show_history_tab),
+                ),
             ),
         )
     }

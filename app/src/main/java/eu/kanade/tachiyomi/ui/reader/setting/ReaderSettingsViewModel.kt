@@ -50,10 +50,19 @@ class ReaderSettingsViewModel(
     /**
      * The reading mode the viewer is made for, with the default resolved.
      */
-    val readingMode = combine(mangaFlow, preferences.defaultReadingMode.changes()) { manga, default ->
+    val readingMode = combine(
+        mangaFlow,
+        preferences.defaultReadingMode.changes(),
+        preferences.autoDetectWebtoonMode.changes(),
+    ) { manga, default, autoDetectWebtoon ->
+        val resolvedDefault = ReadingMode.resolveDefaultForGenres(
+            genres = manga?.genre,
+            defaultMode = default,
+            autoDetectWebtoon = autoDetectWebtoon,
+        )
         ReadingMode.fromPreference(manga?.readingMode?.toInt())
             .takeIf { it != ReadingMode.DEFAULT }
-            ?: ReadingMode.fromPreference(default)
+            ?: ReadingMode.fromPreference(resolvedDefault)
     }
         .stateIn(
             viewModelScope,

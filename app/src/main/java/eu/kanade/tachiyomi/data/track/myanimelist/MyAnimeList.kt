@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.track.myanimelist
 
+import android.net.Uri
 import dev.icerock.moko.resources.StringResource
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
@@ -11,7 +12,10 @@ import eu.kanade.tachiyomi.data.track.DeletableTracker
 import eu.kanade.tachiyomi.data.track.TrackerDependencies
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.data.track.myanimelist.dto.MALOAuth
+import eu.kanade.tachiyomi.util.PkceUtil
 import kotlinx.serialization.json.Json
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import tachiyomi.domain.track.model.Track as DomainTrack
 
@@ -137,17 +141,27 @@ class MyAnimeList(
         return api.findListItem(track) ?: add(track)
     }
 
+    fun authUrl(): Uri {
+        val verifier = PkceUtil.generateCodeVerifier()
+        trackPreferences.myAnimeListCodeVerifier.set(verifier)
+        return MyAnimeListApi.authUrl(verifier)
+    }
+
     override suspend fun login(username: String, password: String) = login(password)
 
     suspend fun login(authCode: String) {
         try {
-            val oauth = api.getAccessToken(authCode)
+            val verifier = trackPreferences.myAnimeListCodeVerifier.get()
+            val oauth = api.getAccessToken(authCode, verifier)
             interceptor.setAuth(oauth)
             val username = api.getCurrentUser()
             saveDisplayUsername(username)
             saveCredentials(username, oauth.accessToken)
-        } catch (_: Throwable) {
+            trackPreferences.myAnimeListCodeVerifier.delete()
+        } catch (e: Throwable) {
+            logcat(LogPriority.ERROR, e) { "MyAnimeList login failed" }
             logout()
+            throw e
         }
     }
 
@@ -181,4 +195,6 @@ class MyAnimeList(
             null
         }
     }
+
+    internal fun getAuthenticatedClient() = api.authClient
 }

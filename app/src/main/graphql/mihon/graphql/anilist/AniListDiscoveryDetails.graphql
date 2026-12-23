@@ -1,0 +1,33 @@
+query AniListDiscoveryDetails(
+  $id: Int!,
+) {
+  Media(id: $id, type: MANGA) {
+    ...DiscoveryMediaFragment
+    reviews(sort: [RATING_DESC], page: 1, perPage: 15) {
+      nodes {
+        id
+        summary
+        body(asHtml: false)
+        rating
+        ratingAmount
+        score
+        siteUrl
+        createdAt
+        user {
+          name
+          avatar {
+            medium
+          }
+        }
+      }
+    }
+    recommendations(sort: [RATING_DESC], page: 1, perPage: 12) {
+      nodes {
+        rating
+        mediaRecommendation {
+          ...DiscoveryMediaFragment
+        }
+      }
+    }
+  }
+}
