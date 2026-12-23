@@ -76,6 +76,10 @@ jobs:
               }
               settings.pluginManagement.repositories.all(rewrite)
               settings.dependencyResolutionManagement.repositories.all(rewrite)
+              settings.dependencyResolutionManagement.repositories.maven {
+                  name = "MavenCentralFallback"
+                  url = uri("https://repo1.maven.org/maven2/")
+              }
           }
           EOF
 
