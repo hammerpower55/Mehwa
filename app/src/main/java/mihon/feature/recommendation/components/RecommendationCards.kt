@@ -371,8 +371,13 @@ fun MediaReviewCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val helpfulText = if (review.totalVotes > review.helpfulCount) {
+                        "${review.helpfulCount}/${review.totalVotes} helpful"
+                    } else {
+                        stringResource(MR.strings.recommendations_review_helpful, review.helpfulCount)
+                    }
                     Text(
-                        text = stringResource(MR.strings.recommendations_review_helpful, review.helpfulCount),
+                        text = helpfulText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

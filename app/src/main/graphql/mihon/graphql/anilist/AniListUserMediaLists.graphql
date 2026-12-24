@@ -20,28 +20,12 @@ query AniListUserMediaLists(
             english
             userPreferred
           }
+          synonyms
           genres
           tags {
             name
             rank
             isMediaSpoiler
-          }
-          recommendations(sort: [RATING_DESC], page: 1, perPage: 8) {
-            nodes {
-              rating
-              mediaRecommendation {
-                ...DiscoveryMediaFragment
-              }
-            }
-          }
-          relations {
-            edges {
-              relationType(version: 3)
-              node {
-                type
-                ...DiscoveryMediaFragment
-              }
-            }
           }
         }
       }

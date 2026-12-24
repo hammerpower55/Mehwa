@@ -10,6 +10,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import mihon.domain.recommendation.model.ConnectedAccounts
 import mihon.domain.recommendation.model.ContentOrigin
 import mihon.domain.recommendation.model.RecommendationPage
@@ -27,6 +28,7 @@ import mihon.graphql.anilist.type.MediaType
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.track.interactor.GetTracksPerManga
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 
 @Inject
 @SingleIn(AppScope::class)
@@ -40,9 +42,19 @@ class RecommendationRepositoryImpl(
     private val getTracksPerManga: GetTracksPerManga,
 ) : RecommendationRepository {
 
+    private data class CacheEntry<T>(
+        val value: T,
+        val timestampMs: Long = System.currentTimeMillis(),
+    ) {
+        fun isFresh(): Boolean = (System.currentTimeMillis() - timestampMs) < CACHE_TTL_MS
+    }
+
     private val malScoreCache = ConcurrentHashMap<Int, JikanMangaScore>()
-    private val personalizedCache = ConcurrentHashMap<ContentOrigin, List<RecommendedMedia>>()
-    private var cachedUserEntries: List<UserMediaEntry>? = null
+    private val browseCache = ConcurrentHashMap<String, CacheEntry<RecommendationPage>>()
+    private val reviewsCache = ConcurrentHashMap<String, CacheEntry<ReviewsPage>>()
+    private val detailsCache = ConcurrentHashMap<Int, CacheEntry<RecommendedMediaDetails>>()
+    private val personalizedCache = ConcurrentHashMap<ContentOrigin, CacheEntry<List<RecommendedMedia>>>()
+    private var cachedUserEntries: CacheEntry<List<UserMediaEntry>>? = null
 
     override fun observeConnectedAccounts(): Flow<ConnectedAccounts> {
         return combine(
@@ -73,16 +85,29 @@ class RecommendationRepositoryImpl(
         genre: String?,
         page: Int,
     ): RecommendationPage {
+        val normalizedQuery = query?.trim().orEmpty()
+        val normalizedGenre = genre?.trim().orEmpty()
+        val cacheKey = "${origin.name}:${sort.name}:$normalizedQuery:$normalizedGenre:$page"
+
+        browseCache[cacheKey]?.takeIf { it.isFresh() }?.let { cached ->
+            return cached.value.copy(items = cached.value.items.map(::applyCachedMalScore))
+        }
+
         val rawPage = aniListDiscoveryApi.browseCatalog(
             origin = origin,
             sort = sort,
-            query = query,
-            genre = genre,
+            query = normalizedQuery.takeIf { it.isNotEmpty() },
+            genre = normalizedGenre.takeIf { it.isNotEmpty() },
             page = page,
+            perPage = 35,
         )
-        return rawPage.copy(
-            items = rawPage.items.map { applyCachedMalScore(it) },
+        val enrichedPage = rawPage.copy(
+            items = rawPage.items.map(::applyCachedMalScore),
         )
+        if (enrichedPage.items.isNotEmpty()) {
+            browseCache[cacheKey] = CacheEntry(enrichedPage)
+        }
+        return enrichedPage
     }
 
     override suspend fun getPersonalizedRecommendations(
@@ -90,41 +115,23 @@ class RecommendationRepositoryImpl(
         forceRefresh: Boolean,
     ): List<RecommendedMedia> = coroutineScope {
         if (!forceRefresh) {
-            personalizedCache[origin]?.let { return@coroutineScope it }
+            personalizedCache[origin]?.takeIf { it.isFresh() }?.let { cached ->
+                return@coroutineScope cached.value.map(::applyCachedMalScore)
+            }
         } else {
             cachedUserEntries = null
             personalizedCache.clear()
         }
 
         val userEntriesDeferred = async { loadCombinedUserEntries() }
+        // Single fast lightweight catalog request instead of 3 redundant heavy calls.
         val topCatalogDeferred = async {
-            aniListDiscoveryApi.browseCatalog(
+            browseCatalog(
                 origin = origin,
                 sort = RecommendationSort.TOP_RATED,
                 query = null,
                 genre = null,
                 page = 1,
-                perPage = 40,
-            ).items
-        }
-        val popularCatalogDeferred = async {
-            aniListDiscoveryApi.browseCatalog(
-                origin = origin,
-                sort = RecommendationSort.MOST_POPULAR,
-                query = null,
-                genre = null,
-                page = 1,
-                perPage = 30,
-            ).items
-        }
-        val trendingCatalogDeferred = async {
-            aniListDiscoveryApi.browseCatalog(
-                origin = origin,
-                sort = RecommendationSort.TRENDING,
-                query = null,
-                genre = null,
-                page = 1,
-                perPage = 25,
             ).items
         }
         val libraryDeferred = async { runCatching { getLibraryManga.await() }.getOrDefault(emptyList()) }
@@ -135,8 +142,6 @@ class RecommendationRepositoryImpl(
         val localTracksByManga = localTracksDeferred.await()
         val libraryTitles = libraryManga.mapTo(mutableSetOf()) { it.manga.title }
 
-        // Blend local library reading + local tracker scores so recommendations stay useful even
-        // when offline from one tracker or before both accounts are linked.
         val localEntries = libraryManga.map { item ->
             val tracks = localTracksByManga[item.id].orEmpty()
             val avgScore100 = tracks
@@ -163,14 +168,9 @@ class RecommendationRepositoryImpl(
         }
 
         val effectiveUserEntries = userEntries + localEntries
-
-        val catalogCandidates = (
-            topCatalogDeferred.await() +
-                popularCatalogDeferred.await() +
-                trendingCatalogDeferred.await()
-            )
+        val catalogCandidates = topCatalogDeferred.await()
             .distinctBy { it.anilistId }
-            .map { applyCachedMalScore(it) }
+            .map(::applyCachedMalScore)
 
         val ranked = RecommendationEngine.rankPersonalized(
             userEntries = effectiveUserEntries,
@@ -180,7 +180,7 @@ class RecommendationRepositoryImpl(
             limit = 50,
         )
 
-        personalizedCache[origin] = ranked
+        personalizedCache[origin] = CacheEntry(ranked)
         ranked
     }
 
@@ -188,71 +188,102 @@ class RecommendationRepositoryImpl(
         origin: ContentOrigin,
         page: Int,
     ): ReviewsPage {
-        return aniListDiscoveryApi.getCommunityReviews(origin = origin, page = page)
+        val cacheKey = "${origin.name}:$page"
+        reviewsCache[cacheKey]?.takeIf { it.isFresh() }?.let { return it.value }
+
+        val result = aniListDiscoveryApi.getCommunityReviews(origin = origin, page = page)
+        if (result.items.isNotEmpty()) {
+            reviewsCache[cacheKey] = CacheEntry(result)
+        }
+        return result
     }
 
     override suspend fun getMediaDetails(
         anilistId: Int,
         malId: Int?,
         seedMedia: RecommendedMedia?,
-    ): RecommendedMediaDetails = coroutineScope {
-        val anilistDeferred = async { aniListDiscoveryApi.getMediaDetails(anilistId) }
-        val resolvedSeedMalId = malId ?: seedMedia?.malId
-        val initialMalScoreDeferred = resolvedSeedMalId?.let { id ->
-            async { fetchAndCacheMalScore(id) }
-        }
-        val initialMalReviewsDeferred = resolvedSeedMalId?.let { id ->
-            async { jikanDiscoveryApi.getMangaReviews(id) }
+    ): RecommendedMediaDetails {
+        var latest: RecommendedMediaDetails? = null
+        observeMediaDetails(anilistId, malId, seedMedia).collect { latest = it }
+        return latest ?: throw IllegalStateException("Could not load details for media $anilistId")
+    }
+
+    override fun observeMediaDetails(
+        anilistId: Int,
+        malId: Int?,
+        seedMedia: RecommendedMedia?,
+    ): Flow<RecommendedMediaDetails> = flow {
+        detailsCache[anilistId]?.takeIf { it.isFresh() }?.let { cached ->
+            val withSeed = cached.value.copy(
+                media = cached.value.media.copy(
+                    matchPercent = seedMedia?.matchPercent ?: cached.value.media.matchPercent,
+                    matchReasons = seedMedia?.matchReasons?.ifEmpty { cached.value.media.matchReasons }
+                        ?: cached.value.media.matchReasons,
+                ),
+            )
+            emit(withSeed)
+            return@flow
         }
 
-        val anilistPayload = anilistDeferred.await()
+        // Phase 1: load AniList details immediately (~350ms) and render without waiting for Jikan.
+        val anilistPayload = aniListDiscoveryApi.getMediaDetails(anilistId)
         val baseMedia = anilistPayload?.media
             ?: seedMedia
             ?: throw IllegalStateException("Could not load details for media $anilistId")
 
-        val effectiveMalId = resolvedSeedMalId ?: baseMedia.malId
-        val malScore = when {
-            initialMalScoreDeferred != null -> initialMalScoreDeferred.await()
-            effectiveMalId != null -> fetchAndCacheMalScore(effectiveMalId)
-            else -> null
-        }
-        val malReviews = when {
-            initialMalReviewsDeferred != null -> initialMalReviewsDeferred.await()
-            effectiveMalId != null -> jikanDiscoveryApi.getMangaReviews(effectiveMalId)
-            else -> emptyList()
-        }
-
-        val enrichedRating = RatingCalculator.calculateAccurateRating(
-            anilistAverageScore = baseMedia.rating.anilistRating?.let { (it.scoreOutOf10 * 10.0).toInt() },
-            anilistMeanScore = null,
-            scoreDistribution = baseMedia.rating.scoreDistribution,
-            malMeanScore = malScore?.score,
-            malScoredBy = malScore?.scoredBy,
-        )
-
-        val enrichedMedia = baseMedia.copy(
-            rating = enrichedRating,
+        val initialMedia = applyCachedMalScore(baseMedia).copy(
             matchPercent = seedMedia?.matchPercent ?: baseMedia.matchPercent,
             matchReasons = seedMedia?.matchReasons?.ifEmpty { baseMedia.matchReasons } ?: baseMedia.matchReasons,
         )
 
-        val combinedReviews = (anilistPayload?.reviews.orEmpty() + malReviews)
-            .sortedByDescending { it.helpfulCount }
-
-        val similarTitles = anilistPayload?.similarTitles
-            .orEmpty()
-            .map { applyCachedMalScore(it) }
-
-        RecommendedMediaDetails(
-            media = enrichedMedia,
-            reviews = combinedReviews,
-            similarTitles = similarTitles,
-            isMalEnriched = malScore?.score != null,
+        val initialDetails = RecommendedMediaDetails(
+            media = initialMedia,
+            reviews = anilistPayload?.reviews.orEmpty().sortedByDescending { it.helpfulCount },
+            similarTitles = anilistPayload?.similarTitles.orEmpty().map(::applyCachedMalScore),
+            isMalEnriched = initialMedia.rating.malRating != null,
         )
+        emit(initialDetails)
+
+        // Phase 2: enrich asynchronously with MyAnimeList score + Jikan MAL reviews.
+        val effectiveMalId = malId ?: baseMedia.malId
+        if (effectiveMalId == null) {
+            detailsCache[anilistId] = CacheEntry(initialDetails)
+            return@flow
+        }
+
+        val enriched = coroutineScope {
+            val malScoreDeferred = async { fetchAndCacheMalScore(effectiveMalId) }
+            val malReviewsDeferred = async { jikanDiscoveryApi.getMangaReviews(effectiveMalId) }
+
+            val malScore = malScoreDeferred.await()
+            val malReviews = malReviewsDeferred.await()
+
+            val enrichedRating = RatingCalculator.calculateAccurateRating(
+                anilistAverageScore = baseMedia.rating.anilistRating?.let { (it.scoreOutOf10 * 10.0).roundToInt() },
+                anilistMeanScore = null,
+                scoreDistribution = baseMedia.rating.scoreDistribution,
+                malMeanScore = malScore?.score,
+                malScoredBy = malScore?.scoredBy,
+                anilistPopularity = baseMedia.popularity,
+            )
+
+            val combinedReviews = (anilistPayload?.reviews.orEmpty() + malReviews)
+                .distinctBy { it.id }
+                .sortedByDescending { it.helpfulCount }
+
+            initialDetails.copy(
+                media = initialMedia.copy(rating = enrichedRating),
+                reviews = combinedReviews,
+                isMalEnriched = malScore?.score != null,
+            )
+        }
+
+        detailsCache[anilistId] = CacheEntry(enriched)
+        emit(enriched)
     }
 
     private suspend fun loadCombinedUserEntries(): List<UserMediaEntry> = coroutineScope {
-        cachedUserEntries?.let { return@coroutineScope it }
+        cachedUserEntries?.takeIf { it.isFresh() }?.let { return@coroutineScope it.value }
 
         val alMangaDeferred = async {
             if (trackerManager.aniList.isLoggedIn) {
@@ -291,7 +322,7 @@ class RecommendationRepositoryImpl(
         val malEnrichedAnimeDeferred = async { enrichMalTopAnimeWithSourceAdaptations(malAnimeEntries) }
 
         val combined = alEntries + malEnrichedMangaDeferred.await() + malEnrichedAnimeDeferred.await()
-        cachedUserEntries = combined
+        cachedUserEntries = CacheEntry(combined)
         combined
     }
 
@@ -311,8 +342,7 @@ class RecommendationRepositoryImpl(
         val seedRecPairsByMalId = topSeeds.map { seed ->
             async {
                 val detail = myAnimeListDiscoveryApi.getMangaDetailsWithRecommendations(seed.malId)
-                val pairs = detail?.recommendationIds?.take(8)
-                    ?: jikanDiscoveryApi.getMangaRecommendationIds(seed.malId).take(8)
+                val pairs = detail?.recommendationIds?.take(6).orEmpty()
                 seed.malId to pairs
             }
         }.awaitAll().toMap()
@@ -321,7 +351,7 @@ class RecommendationRepositoryImpl(
             .flatten()
             .map { it.first }
             .distinct()
-            .take(50)
+            .take(40)
 
         val resolvedByMalId = aniListDiscoveryApi.getMediaByMalIds(allRecommendedMalIds)
             .mapNotNull { media -> media.malId?.let { it to media } }
@@ -354,8 +384,6 @@ class RecommendationRepositoryImpl(
     ): List<UserMediaEntry> {
         if (malAnimeEntries.isEmpty()) return emptyList()
 
-        // Resolve top-rated watched MAL anime to their source manga/manhwa via AniList so
-        // MAL-only users also get cross-media anime-to-comic recommendations.
         val topAnimeIds = malAnimeEntries
             .filter { it.status != UserListStatus.DROPPED && it.status != UserListStatus.PLANNING }
             .sortedByDescending { it.scoreOutOf100 ?: 0.0 }
@@ -408,17 +436,19 @@ class RecommendationRepositoryImpl(
         if (cached.score == null) return media
 
         val updated = RatingCalculator.calculateAccurateRating(
-            anilistAverageScore = media.rating.anilistRating?.let { (it.scoreOutOf10 * 10.0).toInt() },
+            anilistAverageScore = media.rating.anilistRating?.let { (it.scoreOutOf10 * 10.0).roundToInt() },
             anilistMeanScore = null,
             scoreDistribution = media.rating.scoreDistribution,
             malMeanScore = cached.score,
             malScoredBy = cached.scoredBy,
+            anilistPopularity = media.popularity,
         )
         return media.copy(rating = updated)
     }
 
     companion object {
-        private const val MAX_MAL_SEED_LOOKUPS = 6
-        private const val MAX_MAL_ANIME_ADAPTATION_LOOKUPS = 25
+        private const val CACHE_TTL_MS = 15L * 60L * 1000L
+        private const val MAX_MAL_SEED_LOOKUPS = 4
+        private const val MAX_MAL_ANIME_ADAPTATION_LOOKUPS = 20
     }
 }

@@ -13,7 +13,7 @@ query AniListAnimeAdaptationsByMalIds(
           relationType(version: 3)
           node {
             type
-            ...DiscoveryMediaFragment
+            ...DiscoveryMediaCardFragment
           }
         }
       }

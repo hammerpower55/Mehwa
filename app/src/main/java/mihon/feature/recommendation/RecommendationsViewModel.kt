@@ -46,6 +46,22 @@ class RecommendationsViewModel(
     private var activeLoadJob: Job? = null
     private var searchDebounceJob: Job? = null
 
+    private val personalizedByOrigin = mutableMapOf<ContentOrigin, List<RecommendedMedia>>()
+    private val browseByKey = mutableMapOf<String, CachedMediaList>()
+    private val reviewsByOrigin = mutableMapOf<ContentOrigin, CachedReviewList>()
+
+    private data class CachedMediaList(
+        val items: List<RecommendedMedia>,
+        val currentPage: Int,
+        val hasNextPage: Boolean,
+    )
+
+    private data class CachedReviewList(
+        val items: List<MediaReview>,
+        val currentPage: Int,
+        val hasNextPage: Boolean,
+    )
+
     init {
         viewModelScope.launch {
             var initialized = false
@@ -57,8 +73,11 @@ class RecommendationsViewModel(
                     if (!initialized) {
                         initialized = true
                         loadCurrentFeed(forceRefresh = false)
-                    } else if (previous != accounts && _state.value.feedMode == RecommendationFeedMode.FOR_YOU) {
-                        loadCurrentFeed(forceRefresh = true)
+                    } else if (previous != accounts) {
+                        personalizedByOrigin.clear()
+                        if (_state.value.feedMode == RecommendationFeedMode.FOR_YOU) {
+                            loadCurrentFeed(forceRefresh = true)
+                        }
                     }
                 }
         }
@@ -104,32 +123,76 @@ class RecommendationsViewModel(
                 sort = sort,
                 dialog = null,
                 currentPage = 1,
-                hasNextPage = false,
             )
         }
-        if (_state.value.feedMode == RecommendationFeedMode.FOR_YOU && _state.value.searchQuery.isNullOrBlank()) {
-            _state.update { current ->
-                current.copy(mediaItems = sortPersonalizedItems(current.rawPersonalizedItems, sort))
+        val current = _state.value
+        if (current.feedMode == RecommendationFeedMode.FOR_YOU && current.searchQuery.isNullOrBlank()) {
+            val base = personalizedByOrigin[current.origin] ?: current.rawPersonalizedItems
+            _state.update {
+                it.copy(
+                    mediaItems = applyGenreAndSort(base, current.selectedGenre, sort),
+                    isLoading = false,
+                    isRefreshing = false,
+                )
             }
-        } else {
-            loadCurrentFeed(forceRefresh = false)
+            return
         }
+
+        // Re-sort currently visible items immediately (0ms), then fetch exact server-ordered page in background.
+        if (current.mediaItems.isNotEmpty()) {
+            _state.update {
+                it.copy(mediaItems = applyGenreAndSort(current.mediaItems, current.selectedGenre, sort))
+            }
+        }
+        loadCurrentFeed(forceRefresh = false)
     }
 
     fun selectGenre(genre: String?) {
         val nextGenre = if (_state.value.selectedGenre == genre) null else genre
+        val nextMode = if (nextGenre != null && _state.value.feedMode == RecommendationFeedMode.REVIEWS) {
+            RecommendationFeedMode.BROWSE
+        } else {
+            _state.value.feedMode
+        }
         _state.update {
             it.copy(
                 selectedGenre = nextGenre,
-                feedMode = if (nextGenre != null && it.feedMode == RecommendationFeedMode.REVIEWS) {
-                    RecommendationFeedMode.BROWSE
-                } else {
-                    it.feedMode
-                },
+                feedMode = nextMode,
                 currentPage = 1,
-                hasNextPage = false,
             )
         }
+
+        val current = _state.value
+        // Instant 0ms local filtering when in For You mode with cached personalized items.
+        if (nextMode == RecommendationFeedMode.FOR_YOU && current.searchQuery.isNullOrBlank()) {
+            val base = personalizedByOrigin[current.origin]
+            if (base != null) {
+                _state.update {
+                    it.copy(
+                        mediaItems = applyGenreAndSort(base, nextGenre, current.sort),
+                        isLoading = false,
+                        isRefreshing = false,
+                    )
+                }
+                return
+            }
+        }
+
+        // Show instant client-side subset from base catalog while fetching full genre page in background.
+        val baseBrowseKey = browseKey(current.origin, current.sort, current.searchQuery, null)
+        val cachedBase = browseByKey[baseBrowseKey]
+        if (cachedBase != null) {
+            val instantFiltered = applyGenreAndSort(cachedBase.items, nextGenre, current.sort)
+            if (instantFiltered.isNotEmpty()) {
+                _state.update {
+                    it.copy(
+                        mediaItems = instantFiltered,
+                        isLoading = false,
+                    )
+                }
+            }
+        }
+
         loadCurrentFeed(forceRefresh = false)
     }
 
@@ -138,7 +201,7 @@ class RecommendationsViewModel(
         searchDebounceJob?.cancel()
         searchDebounceJob = viewModelScope.launch {
             if (!query.isNullOrBlank()) {
-                delay(350L)
+                delay(300L)
             }
             _state.update { it.copy(currentPage = 1, hasNextPage = false) }
             loadCurrentFeed(forceRefresh = false)
@@ -152,6 +215,10 @@ class RecommendationsViewModel(
     }
 
     fun refresh() {
+        val current = _state.value
+        personalizedByOrigin.remove(current.origin)
+        browseByKey.remove(browseKey(current.origin, current.sort, current.searchQuery, current.selectedGenre))
+        reviewsByOrigin.remove(current.origin)
         loadCurrentFeed(forceRefresh = true)
     }
 
@@ -169,9 +236,15 @@ class RecommendationsViewModel(
                         origin = current.origin,
                         page = nextPage,
                     )
+                    val merged = (current.reviewItems + result.items).distinctBy { r -> r.id }
+                    reviewsByOrigin[current.origin] = CachedReviewList(
+                        items = merged,
+                        currentPage = result.currentPage,
+                        hasNextPage = result.hasNextPage,
+                    )
                     _state.update {
                         it.copy(
-                            reviewItems = (it.reviewItems + result.items).distinctBy { r -> r.id },
+                            reviewItems = merged,
                             currentPage = result.currentPage,
                             hasNextPage = result.hasNextPage,
                             isLoadingMore = false,
@@ -185,9 +258,16 @@ class RecommendationsViewModel(
                         genre = current.selectedGenre,
                         page = nextPage,
                     )
+                    val merged = (current.mediaItems + result.items).distinctBy { m -> m.anilistId }
+                    val key = browseKey(current.origin, current.sort, current.searchQuery, current.selectedGenre)
+                    browseByKey[key] = CachedMediaList(
+                        items = merged,
+                        currentPage = result.currentPage,
+                        hasNextPage = result.hasNextPage,
+                    )
                     _state.update {
                         it.copy(
-                            mediaItems = (it.mediaItems + result.items).distinctBy { m -> m.anilistId },
+                            mediaItems = merged,
                             currentPage = result.currentPage,
                             hasNextPage = result.hasNextPage,
                             isLoadingMore = false,
@@ -208,13 +288,73 @@ class RecommendationsViewModel(
 
     private fun loadCurrentFeed(forceRefresh: Boolean) {
         activeLoadJob?.cancel()
-        activeLoadJob = viewModelScope.launch {
-            val current = _state.value
-            val activeSearch = current.searchQuery?.trim()?.takeIf { it.isNotEmpty() }
+        val current = _state.value
+        val activeSearch = current.searchQuery?.trim()?.takeIf { it.isNotEmpty() }
 
+        // Serve instant cached data when available without hitting the network again.
+        if (!forceRefresh) {
+            when {
+                activeSearch != null || current.feedMode == RecommendationFeedMode.BROWSE -> {
+                    val key = browseKey(current.origin, current.sort, activeSearch, current.selectedGenre)
+                    browseByKey[key]?.let { cached ->
+                        _state.update {
+                            it.copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                mediaItems = cached.items,
+                                currentPage = cached.currentPage,
+                                hasNextPage = cached.hasNextPage,
+                                error = null,
+                            )
+                        }
+                        return
+                    }
+                }
+                current.feedMode == RecommendationFeedMode.FOR_YOU -> {
+                    personalizedByOrigin[current.origin]?.let { cached ->
+                        _state.update {
+                            it.copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                rawPersonalizedItems = cached,
+                                mediaItems = applyGenreAndSort(cached, current.selectedGenre, current.sort),
+                                currentPage = 1,
+                                hasNextPage = false,
+                                error = null,
+                            )
+                        }
+                        return
+                    }
+                }
+                current.feedMode == RecommendationFeedMode.REVIEWS -> {
+                    reviewsByOrigin[current.origin]?.let { cached ->
+                        _state.update {
+                            it.copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                reviewItems = cached.items,
+                                currentPage = cached.currentPage,
+                                hasNextPage = cached.hasNextPage,
+                                error = null,
+                            )
+                        }
+                        return
+                    }
+                }
+            }
+        }
+
+        val hasVisibleContent = if (current.feedMode == RecommendationFeedMode.REVIEWS && activeSearch == null) {
+            current.reviewItems.isNotEmpty()
+        } else {
+            current.mediaItems.isNotEmpty()
+        }
+
+        activeLoadJob = viewModelScope.launch {
             _state.update {
                 it.copy(
-                    isLoading = true,
+                    isLoading = !hasVisibleContent,
+                    isRefreshing = hasVisibleContent,
                     error = null,
                     isLoadingMore = false,
                 )
@@ -230,9 +370,16 @@ class RecommendationsViewModel(
                             genre = current.selectedGenre,
                             page = 1,
                         )
+                        val key = browseKey(current.origin, current.sort, activeSearch, current.selectedGenre)
+                        browseByKey[key] = CachedMediaList(
+                            items = page.items,
+                            currentPage = page.currentPage,
+                            hasNextPage = page.hasNextPage,
+                        )
                         _state.update {
                             it.copy(
                                 isLoading = false,
+                                isRefreshing = false,
                                 mediaItems = page.items,
                                 currentPage = page.currentPage,
                                 hasNextPage = page.hasNextPage,
@@ -246,14 +393,13 @@ class RecommendationsViewModel(
                             origin = current.origin,
                             forceRefresh = forceRefresh,
                         )
-                        val filteredByGenre = current.selectedGenre?.let { genre ->
-                            items.filter { item -> item.genres.any { g -> g.equals(genre, ignoreCase = true) } }
-                        } ?: items
+                        personalizedByOrigin[current.origin] = items
                         _state.update {
                             it.copy(
                                 isLoading = false,
-                                rawPersonalizedItems = filteredByGenre,
-                                mediaItems = sortPersonalizedItems(filteredByGenre, it.sort),
+                                isRefreshing = false,
+                                rawPersonalizedItems = items,
+                                mediaItems = applyGenreAndSort(items, current.selectedGenre, it.sort),
                                 currentPage = 1,
                                 hasNextPage = false,
                                 error = null,
@@ -266,9 +412,15 @@ class RecommendationsViewModel(
                             origin = current.origin,
                             page = 1,
                         )
+                        reviewsByOrigin[current.origin] = CachedReviewList(
+                            items = page.items,
+                            currentPage = page.currentPage,
+                            hasNextPage = page.hasNextPage,
+                        )
                         _state.update {
                             it.copy(
                                 isLoading = false,
+                                isRefreshing = false,
                                 reviewItems = page.items,
                                 currentPage = page.currentPage,
                                 hasNextPage = page.hasNextPage,
@@ -283,6 +435,7 @@ class RecommendationsViewModel(
                 _state.update {
                     it.copy(
                         isLoading = false,
+                        isRefreshing = false,
                         error = e.message ?: "Unknown error",
                     )
                 }
@@ -290,19 +443,32 @@ class RecommendationsViewModel(
         }
     }
 
-    private fun sortPersonalizedItems(
+    private fun applyGenreAndSort(
         items: List<RecommendedMedia>,
+        genre: String?,
         sort: RecommendationSort,
     ): List<RecommendedMedia> {
+        val filtered = if (genre.isNullOrBlank()) {
+            items
+        } else {
+            items.filter { item -> item.genres.any { g -> g.equals(genre, ignoreCase = true) } }
+        }
         return when (sort) {
-            RecommendationSort.BEST_MATCH -> items
-            RecommendationSort.TOP_RATED -> items.sortedByDescending { it.rating.scoreOutOf10 }
-            RecommendationSort.MOST_POPULAR -> items.sortedByDescending { it.popularity }
-            RecommendationSort.TRENDING -> items.sortedByDescending { it.popularity }
-            RecommendationSort.MOST_FAVORITED -> items.sortedByDescending { it.favourites }
-            RecommendationSort.NEWEST -> items.sortedByDescending { it.startYear ?: 0 }
+            RecommendationSort.BEST_MATCH -> filtered
+            RecommendationSort.TOP_RATED -> filtered.sortedByDescending { it.rating.scoreOutOf10 }
+            RecommendationSort.MOST_POPULAR -> filtered.sortedByDescending { it.popularity }
+            RecommendationSort.TRENDING -> filtered.sortedByDescending { it.popularity }
+            RecommendationSort.MOST_FAVORITED -> filtered.sortedByDescending { it.favourites }
+            RecommendationSort.NEWEST -> filtered.sortedByDescending { it.startYear ?: 0 }
         }
     }
+
+    private fun browseKey(
+        origin: ContentOrigin,
+        sort: RecommendationSort,
+        query: String?,
+        genre: String?,
+    ): String = "${origin.name}:${sort.name}:${query.orEmpty()}:${genre.orEmpty()}"
 
     sealed interface Dialog {
         data object Sort : Dialog
@@ -323,6 +489,7 @@ class RecommendationsViewModel(
             myAnimeListUsername = null,
         ),
         val isLoading: Boolean = true,
+        val isRefreshing: Boolean = false,
         val isLoadingMore: Boolean = false,
         val currentPage: Int = 1,
         val hasNextPage: Boolean = false,

@@ -112,18 +112,19 @@ class RecommendationDetailsViewModel(
                     )
                 }
 
-                val details = getRecommendationDetails.await(
+                getRecommendationDetails.subscribe(
                     anilistId = anilistId,
                     malId = malId,
                     seedMedia = seed,
-                )
-                _state.update { current ->
-                    current.copy(
-                        isLoading = false,
-                        details = details,
-                        sortedReviews = sortReviews(details.reviews, current.reviewSort),
-                        error = null,
-                    )
+                ).collect { details ->
+                    _state.update { current ->
+                        current.copy(
+                            isLoading = false,
+                            details = details,
+                            sortedReviews = sortReviews(details.reviews, current.reviewSort),
+                            error = null,
+                        )
+                    }
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e

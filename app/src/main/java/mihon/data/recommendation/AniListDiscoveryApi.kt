@@ -27,20 +27,22 @@ import mihon.graphql.anilist.AniListAnimeAdaptationsByMalIdsQuery
 import mihon.graphql.anilist.AniListDiscoveryBrowseQuery
 import mihon.graphql.anilist.AniListDiscoveryByMalIdsQuery
 import mihon.graphql.anilist.AniListDiscoveryDetailsQuery
+import mihon.graphql.anilist.AniListDiscoveryOriginReviewsQuery
 import mihon.graphql.anilist.AniListDiscoveryReviewsQuery
+import mihon.graphql.anilist.AniListSeedRelationsBatchQuery
 import mihon.graphql.anilist.AniListUserMediaListsQuery
+import mihon.graphql.anilist.fragment.DiscoveryMediaCardFragment
 import mihon.graphql.anilist.fragment.DiscoveryMediaFragment
 import mihon.graphql.anilist.type.MediaFormat
 import mihon.graphql.anilist.type.MediaListStatus
 import mihon.graphql.anilist.type.MediaRelation
 import mihon.graphql.anilist.type.MediaSort
 import mihon.graphql.anilist.type.MediaType
-import org.jsoup.Jsoup
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * Queries AniList's GraphQL API for manga/manhwa discovery, score distributions, community reviews,
- * and authenticated user manga + anime lists.
+ * Queries AniList's GraphQL API for manga/manhwa/manhua discovery, score distributions,
+ * community reviews, and 2-phase fast user manga + anime lists.
  */
 @Inject
 @SingleIn(AppScope::class)
@@ -51,7 +53,7 @@ class AniListDiscoveryApi(
 
     private val publicClient by lazy {
         val okHttp = networkHelper.client.newBuilder()
-            .rateLimit(permits = 25, period = 1.minutes)
+            .rateLimit(permits = 28, period = 1.minutes)
             .build()
         ApolloClient.Builder()
             .serverUrl(ANILIST_GRAPHQL_URL)
@@ -76,7 +78,7 @@ class AniListDiscoveryApi(
         query: String?,
         genre: String?,
         page: Int,
-        perPage: Int = 25,
+        perPage: Int = 30,
     ): RecommendationPage {
         val trimmedQuery = query?.trim()?.takeIf { it.isNotEmpty() }
         val apiSorts = buildSortList(sort, hasSearchQuery = trimmedQuery != null)
@@ -99,7 +101,7 @@ class AniListDiscoveryApi(
             ) { data ->
                 val pageData = data.Page
                 val items = pageData?.media
-                    ?.mapNotNull { it?.discoveryMediaFragment?.toRecommendedMedia() }
+                    ?.mapNotNull { it?.discoveryMediaCardFragment?.toRecommendedMedia() }
                     .orEmpty()
                 val sortedItems = if (sort == RecommendationSort.TOP_RATED && trimmedQuery == null) {
                     items.sortedByDescending { it.rating.scoreOutOf10 }
@@ -127,6 +129,8 @@ class AniListDiscoveryApi(
                 val reviews = media.reviews?.nodes
                     ?.mapNotNull { node ->
                         if (node == null) return@mapNotNull null
+                        val rawBody = node.body.orEmpty()
+                        val hasSpoiler = ANILIST_SPOILER_TAG_REGEX.containsMatchIn(rawBody)
                         MediaReview(
                             id = "al_${node.id}",
                             source = ReviewSource.ANILIST,
@@ -134,10 +138,10 @@ class AniListDiscoveryApi(
                             authorAvatarUrl = node.user?.avatar?.medium,
                             scoreOutOf10 = node.score?.takeIf { it > 0 }?.let { it / 10.0 },
                             summary = node.summary?.let(::cleanPlainText)?.takeIf { it.isNotBlank() },
-                            body = cleanPlainText(node.body.orEmpty()),
+                            body = cleanPlainText(rawBody),
                             helpfulCount = node.rating ?: 0,
                             totalVotes = node.ratingAmount ?: 0,
-                            isSpoiler = false,
+                            isSpoiler = hasSpoiler,
                             tags = emptyList(),
                             createdAtEpochSeconds = node.createdAt.toLong(),
                             siteUrl = node.siteUrl,
@@ -152,7 +156,7 @@ class AniListDiscoveryApi(
 
                 val similar = media.recommendations?.nodes
                     ?.mapNotNull { node ->
-                        node?.mediaRecommendation?.discoveryMediaFragment?.toRecommendedMedia()
+                        node?.mediaRecommendation?.discoveryMediaCardFragment?.toRecommendedMedia()
                     }
                     ?.distinctBy { it.anilistId }
                     .orEmpty()
@@ -168,8 +172,70 @@ class AniListDiscoveryApi(
     suspend fun getCommunityReviews(
         origin: ContentOrigin,
         page: Int,
-        perPage: Int = 30,
+        perPage: Int = 25,
     ): ReviewsPage {
+        // For Manhwa, Manhua, or Manga, query origin-filtered titles directly with their top reviews
+        // so the user gets dozens of accurate reviews instead of discarding 90% of a JP-heavy global feed.
+        if (origin != ContentOrigin.ALL) {
+            return publicClient
+                .query(
+                    AniListDiscoveryOriginReviewsQuery(
+                        page = page,
+                        perPage = 16,
+                        countryOfOrigin = Optional.presentIfNotNull(origin.countryCode),
+                    ),
+                )
+                .execute()
+                .dataOrElse(
+                    errorLog = "AniList Discovery: Origin reviews failed for $origin",
+                    default = { ReviewsPage(emptyList(), hasNextPage = false, currentPage = page) },
+                ) { data ->
+                    val pageData = data.Page
+                    val reviews = pageData?.media
+                        ?.flatMap { media ->
+                            if (media == null) return@flatMap emptyList()
+                            val title = media.title?.english?.takeIf { it.isNotBlank() }
+                                ?: media.title?.userPreferred.orEmpty()
+                            media.reviews?.nodes
+                                ?.mapNotNull { review ->
+                                    if (review == null) return@mapNotNull null
+                                    val rawBody = review.body.orEmpty()
+                                    val hasSpoiler = ANILIST_SPOILER_TAG_REGEX.containsMatchIn(rawBody)
+                                    MediaReview(
+                                        id = "al_${review.id}",
+                                        source = ReviewSource.ANILIST,
+                                        authorName = review.user?.name.orEmpty().ifBlank { "AniList User" },
+                                        authorAvatarUrl = review.user?.avatar?.medium,
+                                        scoreOutOf10 = review.score?.takeIf { it > 0 }?.let { it / 10.0 },
+                                        summary = review.summary?.let(::cleanPlainText)?.takeIf { it.isNotBlank() },
+                                        body = cleanPlainText(rawBody),
+                                        helpfulCount = review.rating ?: 0,
+                                        totalVotes = review.ratingAmount ?: 0,
+                                        isSpoiler = hasSpoiler,
+                                        tags = emptyList(),
+                                        createdAtEpochSeconds = review.createdAt.toLong(),
+                                        siteUrl = review.siteUrl,
+                                        mediaId = media.id,
+                                        mediaMalId = media.idMal,
+                                        mediaTitle = title,
+                                        mediaCoverUrl = media.coverImage?.large,
+                                        mediaOriginCode = media.countryOfOrigin,
+                                    )
+                                }
+                                .orEmpty()
+                        }
+                        ?.distinctBy { it.id }
+                        ?.sortedByDescending { it.helpfulCount }
+                        .orEmpty()
+
+                    ReviewsPage(
+                        items = reviews,
+                        hasNextPage = pageData?.pageInfo?.hasNextPage == true,
+                        currentPage = pageData?.pageInfo?.currentPage ?: page,
+                    )
+                }
+        }
+
         return publicClient
             .query(AniListDiscoveryReviewsQuery(page = page, perPage = perPage))
             .execute()
@@ -183,10 +249,11 @@ class AniListDiscoveryApi(
                         if (review == null) return@mapNotNull null
                         val media = review.media ?: return@mapNotNull null
                         if (media.format == MediaFormat.NOVEL) return@mapNotNull null
-                        if (!origin.matchesOriginCode(media.countryOfOrigin)) return@mapNotNull null
 
                         val title = media.title?.english?.takeIf { it.isNotBlank() }
                             ?: media.title?.userPreferred.orEmpty()
+                        val rawBody = review.body.orEmpty()
+                        val hasSpoiler = ANILIST_SPOILER_TAG_REGEX.containsMatchIn(rawBody)
                         MediaReview(
                             id = "al_${review.id}",
                             source = ReviewSource.ANILIST,
@@ -194,10 +261,10 @@ class AniListDiscoveryApi(
                             authorAvatarUrl = review.user?.avatar?.medium,
                             scoreOutOf10 = review.score?.takeIf { it > 0 }?.let { it / 10.0 },
                             summary = review.summary?.let(::cleanPlainText)?.takeIf { it.isNotBlank() },
-                            body = cleanPlainText(review.body.orEmpty()),
+                            body = cleanPlainText(rawBody),
                             helpfulCount = review.rating ?: 0,
                             totalVotes = review.ratingAmount ?: 0,
-                            isSpoiler = false,
+                            isSpoiler = hasSpoiler,
                             tags = emptyList(),
                             createdAtEpochSeconds = review.createdAt.toLong(),
                             siteUrl = review.siteUrl,
@@ -230,7 +297,7 @@ class AniListDiscoveryApi(
                 default = { emptyList() },
             ) { data ->
                 data.Page?.media
-                    ?.mapNotNull { it?.discoveryMediaFragment?.toRecommendedMedia() }
+                    ?.mapNotNull { it?.discoveryMediaCardFragment?.toRecommendedMedia() }
                     .orEmpty()
             }
     }
@@ -257,11 +324,11 @@ class AniListDiscoveryApi(
                                 }
                                 val node = edge.node ?: return@mapNotNull null
                                 if (node.type != MediaType.MANGA ||
-                                    node.discoveryMediaFragment.format == MediaFormat.NOVEL
+                                    node.discoveryMediaCardFragment.format == MediaFormat.NOVEL
                                 ) {
                                     return@mapNotNull null
                                 }
-                                node.discoveryMediaFragment.toRecommendedMedia()
+                                node.discoveryMediaCardFragment.toRecommendedMedia()
                             }
                             ?.distinctBy { it.anilistId }
                             .orEmpty()
@@ -277,7 +344,7 @@ class AniListDiscoveryApi(
         if (!aniList.isLoggedIn) return emptyList()
         val userId = aniList.getUsername().toIntOrNull() ?: return emptyList()
 
-        return authClient
+        val baseEntries = authClient
             .query(AniListUserMediaListsQuery(userId = userId, type = type))
             .execute()
             .dataOrElse(
@@ -292,10 +359,69 @@ class AniListDiscoveryApi(
                         val title = media.title?.english?.takeIf { it.isNotBlank() }
                             ?: media.title?.userPreferred.orEmpty()
 
+                        val nonSpoilerTags = media.tags
+                            ?.filterNotNull()
+                            ?.filter { it.isMediaSpoiler != true && (it.rank ?: 0) >= 60 }
+                            ?.map { it.name }
+                            .orEmpty()
+
+                        UserMediaEntry(
+                            anilistId = media.id,
+                            malId = media.idMal,
+                            title = title,
+                            alternateTitles = media.synonyms?.filterNotNull().orEmpty(),
+                            isAnime = isAnime,
+                            status = mapAniListStatus(entry.status),
+                            scoreOutOf100 = entry.score?.takeIf { it > 0.0 },
+                            genres = media.genres?.filterNotNull().orEmpty(),
+                            tags = nonSpoilerTags,
+                        )
+                    }
+                    .orEmpty()
+            }
+
+        if (baseEntries.isEmpty()) return emptyList()
+
+        // Phase 2: fetch recommendations/adaptations ONLY for the user's top-rated seed titles in one batch call.
+        val topSeedIds = baseEntries
+            .filter { it.status != UserListStatus.DROPPED && it.status != UserListStatus.PLANNING }
+            .sortedWith(
+                compareByDescending<UserMediaEntry> { it.scoreOutOf100 ?: 0.0 }
+                    .thenBy { it.status.ordinal },
+            )
+            .mapNotNull { it.anilistId }
+            .distinct()
+            .take(MAX_ANILIST_SEED_BATCH)
+
+        if (topSeedIds.isEmpty()) return baseEntries
+
+        val relationsById = fetchSeedRelationsBatch(topSeedIds)
+        return baseEntries.map { entry ->
+            val extra = entry.anilistId?.let { relationsById[it] } ?: return@map entry
+            entry.copy(
+                seedRecommendations = extra.seedRecommendations,
+                crossMediaAdaptations = extra.crossMediaAdaptations,
+            )
+        }
+    }
+
+    private suspend fun fetchSeedRelationsBatch(ids: List<Int>): Map<Int, SeedBatchData> {
+        return publicClient
+            .query(AniListSeedRelationsBatchQuery(ids = Optional.present(ids)))
+            .execute()
+            .dataOrElse(
+                errorLog = "AniList Discovery: Seed batch lookup failed",
+                default = { emptyMap() },
+            ) { data ->
+                data.Page?.media
+                    ?.mapNotNull { media ->
+                        if (media == null) return@mapNotNull null
+                        val isAnime = media.type == MediaType.ANIME
+
                         val seedRecs = if (!isAnime) {
                             media.recommendations?.nodes
                                 ?.mapNotNull { node ->
-                                    val rec = node?.mediaRecommendation?.discoveryMediaFragment
+                                    val rec = node?.mediaRecommendation?.discoveryMediaCardFragment
                                         ?.toRecommendedMedia()
                                         ?: return@mapNotNull null
                                     SeedRecommendationCandidate(
@@ -308,8 +434,6 @@ class AniListDiscoveryApi(
                             emptyList()
                         }
 
-                        // When the user loved an anime, capture its source manga/manhwa adaptation so
-                        // Mehwa can recommend reading the original comic.
                         val adaptations = if (isAnime) {
                             media.relations?.edges
                                 ?.mapNotNull { edge ->
@@ -319,36 +443,24 @@ class AniListDiscoveryApi(
                                     }
                                     val node = edge.node ?: return@mapNotNull null
                                     if (node.type != MediaType.MANGA ||
-                                        node.discoveryMediaFragment.format == MediaFormat.NOVEL
+                                        node.discoveryMediaCardFragment.format == MediaFormat.NOVEL
                                     ) {
                                         return@mapNotNull null
                                     }
-                                    node.discoveryMediaFragment.toRecommendedMedia()
+                                    node.discoveryMediaCardFragment.toRecommendedMedia()
                                 }
+                                ?.distinctBy { it.anilistId }
                                 .orEmpty()
                         } else {
                             emptyList()
                         }
 
-                        val nonSpoilerTags = media.tags
-                            ?.filterNotNull()
-                            ?.filter { it.isMediaSpoiler != true && (it.rank ?: 0) >= 60 }
-                            ?.map { it.name }
-                            .orEmpty()
-
-                        UserMediaEntry(
-                            anilistId = media.id,
-                            malId = media.idMal,
-                            title = title,
-                            isAnime = isAnime,
-                            status = mapAniListStatus(entry.status),
-                            scoreOutOf100 = entry.score?.takeIf { it > 0.0 },
-                            genres = media.genres?.filterNotNull().orEmpty(),
-                            tags = nonSpoilerTags,
+                        media.id to SeedBatchData(
                             seedRecommendations = seedRecs,
                             crossMediaAdaptations = adaptations,
                         )
                     }
+                    ?.toMap()
                     .orEmpty()
             }
     }
@@ -378,6 +490,45 @@ class AniListDiscoveryApi(
         else -> UserListStatus.CURRENT
     }
 
+    private fun DiscoveryMediaCardFragment.toRecommendedMedia(): RecommendedMedia {
+        val preferredTitle = title?.english?.takeIf { it.isNotBlank() }
+            ?: title?.userPreferred?.takeIf { it.isNotBlank() }
+            ?: title?.romaji.orEmpty()
+        val romaji = title?.romaji?.takeIf { it.isNotBlank() && !it.equals(preferredTitle, ignoreCase = true) }
+
+        val accurateRating = RatingCalculator.calculateAccurateRating(
+            anilistAverageScore = averageScore,
+            anilistMeanScore = meanScore,
+            scoreDistribution = emptyList(),
+            malMeanScore = null,
+            malScoredBy = null,
+            anilistPopularity = popularity,
+        )
+
+        return RecommendedMedia(
+            anilistId = id,
+            malId = idMal,
+            title = preferredTitle,
+            romajiTitle = romaji,
+            synonyms = synonyms?.filterNotNull().orEmpty(),
+            coverUrl = coverImage?.large.orEmpty(),
+            bannerUrl = null,
+            originCode = countryOfOrigin,
+            format = format?.rawValue,
+            status = status?.rawValue,
+            chapters = chapters,
+            startYear = startDate?.year,
+            genres = genres?.filterNotNull().orEmpty(),
+            tags = emptyList(),
+            description = cleanPlainText(description.orEmpty()),
+            popularity = popularity ?: 0,
+            favourites = favourites ?: 0,
+            rating = accurateRating,
+            siteUrl = siteUrl,
+            malUrl = idMal?.let { "https://myanimelist.net/manga/$it" },
+        )
+    }
+
     private fun DiscoveryMediaFragment.toRecommendedMedia(): RecommendedMedia {
         val preferredTitle = title?.english?.takeIf { it.isNotBlank() }
             ?: title?.userPreferred?.takeIf { it.isNotBlank() }
@@ -398,6 +549,7 @@ class AniListDiscoveryApi(
             scoreDistribution = buckets,
             malMeanScore = null,
             malScoredBy = null,
+            anilistPopularity = popularity,
         )
 
         val visibleTags = tags
@@ -434,20 +586,42 @@ class AniListDiscoveryApi(
 
     private fun cleanPlainText(raw: String): String {
         if (raw.isBlank()) return ""
-        val withoutHtml = Jsoup.parse(raw).wholeText()
-        return withoutHtml
+        return raw
+            .replace(HTML_BR_REGEX, "\n")
+            .replace(HTML_TAG_REGEX, "")
             .replace(ANILIST_SPOILER_TAG_REGEX, "[Spoiler]")
             .replace(ANILIST_IMAGE_TAG_REGEX, "")
+            .replace(ANILIST_CENTER_TAG_REGEX, "")
             .replace(MARKDOWN_LINK_REGEX, "$1")
+            .replace(MARKDOWN_HEADING_REGEX, "")
+            .replace(MARKDOWN_EMPHASIS_REGEX, "")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&nbsp;", " ")
             .replace(EXCESSIVE_NEWLINES_REGEX, "\n\n")
             .trim()
     }
 
+    private data class SeedBatchData(
+        val seedRecommendations: List<SeedRecommendationCandidate>,
+        val crossMediaAdaptations: List<RecommendedMedia>,
+    )
+
     companion object {
         private const val ANILIST_GRAPHQL_URL = "https://graphql.anilist.co"
+        private const val MAX_ANILIST_SEED_BATCH = 12
+        private val HTML_BR_REGEX = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+        private val HTML_TAG_REGEX = Regex("<[^>]+>")
         private val ANILIST_SPOILER_TAG_REGEX = Regex("~!(.*?)!~", RegexOption.DOT_MATCHES_ALL)
         private val ANILIST_IMAGE_TAG_REGEX = Regex("img\\d*%?\\([^)]*\\)", RegexOption.IGNORE_CASE)
+        private val ANILIST_CENTER_TAG_REGEX = Regex("~~~")
         private val MARKDOWN_LINK_REGEX = Regex("\\[([^\\]]+)]\\([^)]+\\)")
+        private val MARKDOWN_HEADING_REGEX = Regex("(?m)^#{1,6}\\s+")
+        private val MARKDOWN_EMPHASIS_REGEX = Regex("(___|\\*\\*|__|~~)")
         private val EXCESSIVE_NEWLINES_REGEX = Regex("\\n{3,}")
     }
 }

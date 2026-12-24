@@ -20,6 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -169,6 +170,10 @@ fun RecommendationsTab() {
                 )
             }
 
+            if (state.isRefreshing) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
             when {
                 state.isLoading -> {
                     LoadingScreen()
@@ -246,11 +251,17 @@ private fun OriginToggleRow(
     onSelectOrigin: (ContentOrigin) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val origins = listOf(ContentOrigin.MANHWA, ContentOrigin.MANGA, ContentOrigin.ALL)
+    val origins = listOf(
+        ContentOrigin.MANHWA,
+        ContentOrigin.MANHUA,
+        ContentOrigin.MANGA,
+        ContentOrigin.ALL,
+    )
     SingleChoiceSegmentedButtonRow(modifier = modifier) {
         origins.forEachIndexed { index, origin ->
             val label = when (origin) {
                 ContentOrigin.MANHWA -> stringResource(MR.strings.recommendations_origin_manhwa)
+                ContentOrigin.MANHUA -> stringResource(MR.strings.recommendations_origin_manhua)
                 ContentOrigin.MANGA -> stringResource(MR.strings.recommendations_origin_manga)
                 ContentOrigin.ALL -> stringResource(MR.strings.recommendations_origin_all)
             }

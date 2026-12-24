@@ -1,0 +1,27 @@
+query AniListSeedRelationsBatch(
+  $ids: [Int],
+) {
+  Page(page: 1, perPage: 25) {
+    media(id_in: $ids) {
+      id
+      type
+      recommendations(sort: [RATING_DESC], page: 1, perPage: 6) {
+        nodes {
+          rating
+          mediaRecommendation {
+            ...DiscoveryMediaCardFragment
+          }
+        }
+      }
+      relations {
+        edges {
+          relationType(version: 3)
+          node {
+            type
+            ...DiscoveryMediaCardFragment
+          }
+        }
+      }
+    }
+  }
+}

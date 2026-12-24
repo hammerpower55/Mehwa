@@ -7,12 +7,17 @@ enum class ContentOrigin(
     val malType: String?,
 ) {
     MANHWA(countryCode = "KR", malType = "manhwa"),
+    MANHUA(countryCode = "CN", malType = "manhua"),
     MANGA(countryCode = "JP", malType = "manga"),
     ALL(countryCode = null, malType = null),
     ;
 
     fun matchesOriginCode(originCode: String?): Boolean {
         val required = countryCode ?: return true
+        if (this == MANHUA) {
+            return originCode.equals("CN", ignoreCase = true) ||
+                originCode.equals("TW", ignoreCase = true)
+        }
         return originCode.equals(required, ignoreCase = true)
     }
 }

@@ -18,6 +18,7 @@ object RatingCalculator {
     private const val PRIOR_SCORE_OUT_OF_10 = 7.0
     private const val BAYESIAN_CONFIDENCE_VOTES = 100.0
     private const val MAX_EFFECTIVE_PLATFORM_VOTES = 25_000.0
+    private const val ANILIST_POPULARITY_TO_VOTES_RATIO = 0.45
 
     fun calculateAccurateRating(
         anilistAverageScore: Int?,
@@ -25,18 +26,27 @@ object RatingCalculator {
         scoreDistribution: List<ScoreBucket>,
         malMeanScore: Double?,
         malScoredBy: Int?,
+        anilistPopularity: Int? = null,
     ): AccurateRating {
         val normalizedBuckets = scoreDistribution
             .filter { it.score in 10..100 && it.count > 0 }
             .sortedBy { it.score }
 
-        val anilistVotes = normalizedBuckets.sumOf { it.count }
+        val exactAnilistVotes = normalizedBuckets.sumOf { it.count }
+        val effectiveAnilistVotes = when {
+            exactAnilistVotes > 0 -> exactAnilistVotes
+            anilistPopularity != null && anilistPopularity > 0 -> {
+                (anilistPopularity * ANILIST_POPULARITY_TO_VOTES_RATIO).roundToInt().coerceAtLeast(1)
+            }
+            else -> 0
+        }
+
         val anilistRawScore10 = when {
             anilistAverageScore != null && anilistAverageScore > 0 -> anilistAverageScore / 10.0
             anilistMeanScore != null && anilistMeanScore > 0 -> anilistMeanScore / 10.0
-            anilistVotes > 0 -> {
+            exactAnilistVotes > 0 -> {
                 val weightedSum = normalizedBuckets.sumOf { (it.score / 10.0) * it.count }
-                weightedSum / anilistVotes
+                weightedSum / exactAnilistVotes
             }
             else -> null
         }
@@ -44,7 +54,7 @@ object RatingCalculator {
         val anilistSource = anilistRawScore10?.let { score ->
             SourceRating(
                 scoreOutOf10 = roundToTwoDecimals(score),
-                voteCount = anilistVotes,
+                voteCount = effectiveAnilistVotes,
             )
         }
 
@@ -87,8 +97,6 @@ object RatingCalculator {
 
     private fun bayesianShrink(rawScoreOutOf10: Double, votes: Int): Double {
         if (votes <= 0) {
-            // When a platform reports an aggregate score without an explicit vote breakdown,
-            // trust it with moderate shrinkage so unverified items remain conservative.
             return (rawScoreOutOf10 * 0.85) + (PRIOR_SCORE_OUT_OF_10 * 0.15)
         }
         val v = votes.toDouble()

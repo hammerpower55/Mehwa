@@ -20,7 +20,7 @@ query AniListDiscoveryBrowse(
       isAdult: false,
       sort: $sort,
     ) {
-      ...DiscoveryMediaFragment
+      ...DiscoveryMediaCardFragment
     }
   }
 }

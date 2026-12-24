@@ -36,4 +36,10 @@ interface RecommendationRepository {
         malId: Int?,
         seedMedia: RecommendedMedia? = null,
     ): RecommendedMediaDetails
+
+    fun observeMediaDetails(
+        anilistId: Int,
+        malId: Int?,
+        seedMedia: RecommendedMedia? = null,
+    ): Flow<RecommendedMediaDetails>
 }

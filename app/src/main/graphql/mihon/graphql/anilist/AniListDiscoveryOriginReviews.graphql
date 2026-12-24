@@ -1,0 +1,48 @@
+query AniListDiscoveryOriginReviews(
+  $page: Int!,
+  $perPage: Int!,
+  $countryOfOrigin: CountryCode,
+) {
+  Page(page: $page, perPage: $perPage) {
+    pageInfo {
+      currentPage
+      hasNextPage
+    }
+    media(
+      type: MANGA,
+      format_not_in: [NOVEL],
+      countryOfOrigin: $countryOfOrigin,
+      isAdult: false,
+      sort: [POPULARITY_DESC, SCORE_DESC],
+    ) {
+      id
+      idMal
+      countryOfOrigin
+      title {
+        english
+        userPreferred
+      }
+      coverImage {
+        large
+      }
+      reviews(sort: [RATING_DESC], page: 1, perPage: 4) {
+        nodes {
+          id
+          summary
+          body(asHtml: false)
+          rating
+          ratingAmount
+          score
+          siteUrl
+          createdAt
+          user {
+            name
+            avatar {
+              medium
+            }
+          }
+        }
+      }
+    }
+  }
+}

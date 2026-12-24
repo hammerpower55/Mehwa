@@ -56,6 +56,29 @@ class RatingCalculatorTest {
     }
 
     @Test
+    fun `popularity calibrated list score stays consistent with detail score distribution`() {
+        val cardRating = RatingCalculator.calculateAccurateRating(
+            anilistAverageScore = 88,
+            anilistMeanScore = 88,
+            scoreDistribution = emptyList(),
+            malMeanScore = null,
+            malScoredBy = null,
+            anilistPopularity = 40_000,
+        )
+        val detailRating = RatingCalculator.calculateAccurateRating(
+            anilistAverageScore = 88,
+            anilistMeanScore = 88,
+            scoreDistribution = listOf(ScoreBucket(score = 90, count = 18_000)),
+            malMeanScore = null,
+            malScoredBy = null,
+            anilistPopularity = 40_000,
+        )
+
+        cardRating.starRating shouldBe detailRating.starRating
+        cardRating.scoreOutOf10 shouldBe detailRating.scoreOutOf10
+    }
+
+    @Test
     fun `returns zero rating when neither platform has a score`() {
         val empty = RatingCalculator.calculateAccurateRating(
             anilistAverageScore = null,

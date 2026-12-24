@@ -1,0 +1,27 @@
+fragment DiscoveryMediaCardFragment on Media {
+  id
+  idMal
+  title {
+    romaji
+    english
+    userPreferred
+  }
+  synonyms
+  coverImage {
+    large
+  }
+  countryOfOrigin
+  format
+  status
+  chapters
+  startDate {
+    year
+  }
+  genres
+  description(asHtml: false)
+  averageScore
+  meanScore
+  popularity
+  favourites
+  siteUrl
+}
