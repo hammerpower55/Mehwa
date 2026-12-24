@@ -185,7 +185,7 @@ class MangaDexBuiltinSource(
         var offset = 0
 
         repeat(MAX_CHAPTER_PAGES) {
-            val url = "$API_URL/manga/$mangaId/feed".toUri().buildUpon()
+            val feedUrl = "$API_URL/manga/$mangaId/feed".toUri().buildUpon()
                 .appendQueryParameter("translatedLanguage[]", "en")
                 .appendQueryParameter("limit", CHAPTER_PAGE_LIMIT.toString())
                 .appendQueryParameter("offset", offset.toString())
@@ -198,7 +198,7 @@ class MangaDexBuiltinSource(
                 .build()
                 .toString()
 
-            val response = client.newCall(GET(url, headers)).awaitSuccess()
+            val response = client.newCall(GET(feedUrl, headers)).awaitSuccess()
             val payload = with(json) { response.parseAs<MdChapterListResponse>() }
 
             payload.data.forEach { dto ->
