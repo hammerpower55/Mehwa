@@ -171,10 +171,11 @@ fun RecommendationDetailsScreen(route: RecommendationDetailsRoute) {
                                 Text(text = stringResource(MR.strings.recommendations_find_in_app))
                             }
 
+                            val userStarRating = media.userStarRating
                             val readLabel = when {
-                                media.isMarkedRead && media.userStarRating != null -> stringResource(
+                                media.isMarkedRead && userStarRating != null -> stringResource(
                                     MR.strings.recommendations_marked_read_rated,
-                                    formatStarRating(media.userStarRating),
+                                    formatStarRating(userStarRating),
                                 )
                                 media.isMarkedRead -> stringResource(MR.strings.recommendations_marked_read)
                                 else -> stringResource(MR.strings.recommendations_mark_read_and_rate)

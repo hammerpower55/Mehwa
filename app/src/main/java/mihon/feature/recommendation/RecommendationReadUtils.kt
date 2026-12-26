@@ -140,7 +140,8 @@ private fun matchesByTitle(media: RecommendedMedia, entry: LocalReadEntry): Bool
         .toSet()
     if (entryTitles.isEmpty()) return false
     if (normalizeReadTitle(media.title) in entryTitles) return true
-    if (media.romajiTitle != null && normalizeReadTitle(media.romajiTitle) in entryTitles) return true
+    val romaji = media.romajiTitle
+    if (romaji != null && normalizeReadTitle(romaji) in entryTitles) return true
     return media.synonyms.any { normalizeReadTitle(it) in entryTitles }
 }
 
