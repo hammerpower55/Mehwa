@@ -46,11 +46,13 @@ object RecommendationEngine {
         catalogCandidates: List<RecommendedMedia>,
         originFilter: ContentOrigin,
         excludedNormalizedTitles: Set<String> = emptySet(),
+        includeAlreadyRead: Boolean = false,
         limit: Int = 50,
     ): List<RecommendedMedia> {
-        val consumedAnilistIds = mutableSetOf<Int>()
-        val consumedMalIds = mutableSetOf<Int>()
-        val consumedTitles = excludedNormalizedTitles
+        val consumedByAnilistId = mutableMapOf<Int, UserMediaEntry>()
+        val consumedByMalId = mutableMapOf<Int, UserMediaEntry>()
+        val consumedByTitle = mutableMapOf<String, UserMediaEntry>()
+        val excludedLibraryTitles = excludedNormalizedTitles
             .map { normalizeTitle(it) }
             .filter { it.isNotEmpty() }
             .toMutableSet()
@@ -73,9 +75,9 @@ object RecommendationEngine {
                     entry.anilistId?.let { planningAnilistIds += it }
                     entry.malId?.let { planningMalIds += it }
                 } else {
-                    entry.anilistId?.let { consumedAnilistIds += it }
-                    entry.malId?.let { consumedMalIds += it }
-                    addNormalizedTitles(consumedTitles, entry.title, entry.alternateTitles)
+                    entry.anilistId?.let { consumedByAnilistId[it] = entry }
+                    entry.malId?.let { consumedByMalId[it] = entry }
+                    addNormalizedTitleEntries(consumedByTitle, entry)
                 }
             }
 
@@ -151,10 +153,19 @@ object RecommendationEngine {
         val hasPersonalSignals = deduplicatedEntries.any { computeEntryPreferenceWeight(it) != 0.0 }
 
         return candidateMap.values
-            .filter { candidate ->
-                !isConsumed(candidate, consumedAnilistIds, consumedMalIds, consumedTitles)
-            }
-            .map { candidate ->
+            .mapNotNull { candidate ->
+                val matchedConsumed = findConsumedEntry(
+                    candidate = candidate,
+                    consumedByAnilistId = consumedByAnilistId,
+                    consumedByMalId = consumedByMalId,
+                    consumedByTitle = consumedByTitle,
+                )
+                val isExcludedByLibrary = isTitleInSet(candidate, excludedLibraryTitles)
+                val isAlreadyRead = matchedConsumed != null || isExcludedByLibrary
+                if (!includeAlreadyRead && isAlreadyRead) {
+                    return@mapNotNull null
+                }
+
                 val hits = seedHitsByAnilistId[candidate.anilistId].orEmpty()
                 val uniqueSeedHits = hits
                     .groupBy { it.seedKey }
@@ -222,9 +233,16 @@ object RecommendationEngine {
                     isOnPlanningList = isOnPlanningList,
                 )
 
+                val userStarRating = matchedConsumed?.scoreOutOf100
+                    ?.takeIf { it > 0.0 }
+                    ?.let { (((it / 20.0) * 2.0).roundToInt() / 2.0).coerceIn(0.5, 5.0) }
+
                 composite to candidate.copy(
                     matchPercent = if (hasPersonalSignals) matchPercent else null,
                     matchReasons = reasons,
+                    isMarkedRead = isAlreadyRead,
+                    userStatus = matchedConsumed?.status ?: if (isAlreadyRead) UserListStatus.CURRENT else null,
+                    userStarRating = userStarRating,
                 )
             }
             .sortedWith(
@@ -310,24 +328,37 @@ object RecommendationEngine {
         return if (rank(a) >= rank(b)) a else b
     }
 
-    private fun addNormalizedTitles(target: MutableSet<String>, primary: String, alternates: List<String>) {
-        normalizeTitle(primary).takeIf { it.isNotEmpty() }?.let { target += it }
-        alternates.forEach { alt ->
-            normalizeTitle(alt).takeIf { it.isNotEmpty() }?.let { target += it }
+    private fun addNormalizedTitleEntries(target: MutableMap<String, UserMediaEntry>, entry: UserMediaEntry) {
+        normalizeTitle(entry.title).takeIf { it.isNotEmpty() }?.let { target[it] = entry }
+        entry.alternateTitles.forEach { alt ->
+            normalizeTitle(alt).takeIf { it.isNotEmpty() }?.let { target[it] = entry }
         }
     }
 
-    private fun isConsumed(
+    private fun findConsumedEntry(
         candidate: RecommendedMedia,
-        consumedAnilistIds: Set<Int>,
-        consumedMalIds: Set<Int>,
-        consumedTitles: Set<String>,
+        consumedByAnilistId: Map<Int, UserMediaEntry>,
+        consumedByMalId: Map<Int, UserMediaEntry>,
+        consumedByTitle: Map<String, UserMediaEntry>,
+    ): UserMediaEntry? {
+        consumedByAnilistId[candidate.anilistId]?.let { return it }
+        candidate.malId?.let { malId -> consumedByMalId[malId]?.let { return it } }
+        consumedByTitle[normalizeTitle(candidate.title)]?.let { return it }
+        candidate.romajiTitle?.let { romaji -> consumedByTitle[normalizeTitle(romaji)]?.let { return it } }
+        for (synonym in candidate.synonyms) {
+            consumedByTitle[normalizeTitle(synonym)]?.let { return it }
+        }
+        return null
+    }
+
+    private fun isTitleInSet(
+        candidate: RecommendedMedia,
+        normalizedTitles: Set<String>,
     ): Boolean {
-        if (candidate.anilistId in consumedAnilistIds) return true
-        if (candidate.malId != null && candidate.malId in consumedMalIds) return true
-        if (normalizeTitle(candidate.title) in consumedTitles) return true
-        if (candidate.romajiTitle != null && normalizeTitle(candidate.romajiTitle) in consumedTitles) return true
-        if (candidate.synonyms.any { normalizeTitle(it) in consumedTitles }) return true
+        if (normalizedTitles.isEmpty()) return false
+        if (normalizeTitle(candidate.title) in normalizedTitles) return true
+        if (candidate.romajiTitle != null && normalizeTitle(candidate.romajiTitle) in normalizedTitles) return true
+        if (candidate.synonyms.any { normalizeTitle(it) in normalizedTitles }) return true
         return false
     }
 

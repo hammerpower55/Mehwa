@@ -11,10 +11,12 @@ class GetPersonalizedRecommendations(
 ) {
     suspend fun await(
         origin: ContentOrigin,
+        includeAlreadyRead: Boolean = false,
         forceRefresh: Boolean = false,
     ): List<RecommendedMedia> {
         return repository.getPersonalizedRecommendations(
             origin = origin,
+            includeAlreadyRead = includeAlreadyRead,
             forceRefresh = forceRefresh,
         )
     }

@@ -101,7 +101,22 @@ jobs:
           path: app/build/reports/tests/testDebugUnitTest
 
       - name: Build app
-        run: ./gradlew assembleRelease -Pdist=ci -Pinclude-telemetry=false
+        env:
+          MEHWA_KEYSTORE_BASE64: ${{ secrets.MEHWA_KEYSTORE_BASE64 }}
+          MEHWA_STORE_PASSWORD: ${{ secrets.MEHWA_STORE_PASSWORD }}
+          MEHWA_KEY_ALIAS: ${{ secrets.MEHWA_KEY_ALIAS }}
+          MEHWA_KEY_PASSWORD: ${{ secrets.MEHWA_KEY_PASSWORD }}
+        run: |
+          if [ -n "$MEHWA_KEYSTORE_BASE64" ]; then
+            printf '%s' "$MEHWA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/mehwa-release.jks"
+            export MIHON_GITHUB_RELEASE=true
+            export storeFile="$RUNNER_TEMP/mehwa-release.jks"
+            export storePassword="$MEHWA_STORE_PASSWORD"
+            export keyAlias="$MEHWA_KEY_ALIAS"
+            export keyPassword="$MEHWA_KEY_PASSWORD"
+          fi
+          ./gradlew assembleRelease -Pdist=ci -Pinclude-telemetry=false
+          rm -f "$RUNNER_TEMP/mehwa-release.jks"
 
       - name: Upload APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

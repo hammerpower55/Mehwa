@@ -33,9 +33,9 @@ import tachiyomi.presentation.core.i18n.stringResource
 import java.util.Locale
 import kotlin.math.floor
 
-private val StarGold = Color(0xFFFFB300)
+internal val StarGold = Color(0xFFFFB300)
 
-private val StarFullIcon: ImageVector by lazy {
+internal val StarFullIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "StarFull",
         defaultWidth = 24.dp,
@@ -59,7 +59,7 @@ private val StarFullIcon: ImageVector by lazy {
     }.build()
 }
 
-private val StarHalfIcon: ImageVector by lazy {
+internal val StarHalfIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "StarHalf",
         defaultWidth = 24.dp,
@@ -92,7 +92,7 @@ private val StarHalfIcon: ImageVector by lazy {
     }.build()
 }
 
-private val StarOutlineIcon: ImageVector by lazy {
+internal val StarOutlineIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "StarOutline",
         defaultWidth = 24.dp,

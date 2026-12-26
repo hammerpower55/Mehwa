@@ -22,18 +22,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,15 +54,20 @@ import mihon.core.navigation.LocalNavigator
 import mihon.core.navigation.RecommendationDetailsRoute
 import mihon.domain.recommendation.model.RecommendedMedia
 import mihon.domain.recommendation.model.ReviewSortOption
+import mihon.feature.recommendation.components.MarkReadRatingDialog
 import mihon.feature.recommendation.components.MediaReviewCard
 import mihon.feature.recommendation.components.OriginBadge
 import mihon.feature.recommendation.components.RatingStarBar
 import mihon.feature.recommendation.components.ScoreDistributionChart
 import mihon.feature.recommendation.components.ScoreSourcePill
 import mihon.feature.recommendation.components.formatCompactCount
+import mihon.feature.recommendation.components.formatStarRating
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.OpenInNew
+import mihon.icons.materialsymbols.rounded.Check
 import mihon.icons.materialsymbols.rounded.Search
+import mihon.icons.materialsymbols.roundedfilled.CheckCircle
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
@@ -66,8 +77,10 @@ import java.util.Locale
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RecommendationDetailsScreen(route: RecommendationDetailsRoute) {
+    val context = LocalContext.current
     val navigator = LocalNavigator.current
     val uriHandler = LocalUriHandler.current
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val viewModel = assistedMetroViewModel<RecommendationDetailsViewModel, RecommendationDetailsViewModel.Factory> {
         create(
@@ -80,10 +93,17 @@ fun RecommendationDetailsScreen(route: RecommendationDetailsRoute) {
         )
     }
 
+    LaunchedEffect(Unit) {
+        viewModel.feedbackEvents.collect { event ->
+            snackbarHostState.showSnackbar(context.stringResource(event.toStringResource()))
+        }
+    }
+
     val state by viewModel.state.collectAsStateWithLifecycle()
     val displayTitle = state.details?.media?.title ?: state.initialTitle.orEmpty()
 
     Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = { scrollBehavior ->
             AppBar(
                 title = displayTitle,
@@ -149,6 +169,42 @@ fun RecommendationDetailsScreen(route: RecommendationDetailsRoute) {
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(text = stringResource(MR.strings.recommendations_find_in_app))
+                            }
+
+                            val readLabel = when {
+                                media.isMarkedRead && media.userStarRating != null -> stringResource(
+                                    MR.strings.recommendations_marked_read_rated,
+                                    formatStarRating(media.userStarRating),
+                                )
+                                media.isMarkedRead -> stringResource(MR.strings.recommendations_marked_read)
+                                else -> stringResource(MR.strings.recommendations_mark_read_and_rate)
+                            }
+                            if (media.isMarkedRead) {
+                                FilledTonalButton(
+                                    onClick = { viewModel.showMarkReadDialog(true) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(
+                                        imageVector = MaterialSymbols.RoundedFilled.CheckCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(text = readLabel)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { viewModel.showMarkReadDialog(true) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(
+                                        imageVector = MaterialSymbols.Rounded.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(text = readLabel)
+                                }
                             }
 
                             Row(
@@ -357,6 +413,17 @@ fun RecommendationDetailsScreen(route: RecommendationDetailsRoute) {
                 }
             }
         }
+    }
+
+    val currentMedia = state.details?.media
+    if (state.showMarkReadDialog && currentMedia != null) {
+        MarkReadRatingDialog(
+            media = currentMedia,
+            accounts = state.accounts,
+            onSave = viewModel::markMediaRead,
+            onUnmark = viewModel::unmarkMediaRead,
+            onDismiss = { viewModel.showMarkReadDialog(false) },
+        )
     }
 }
 

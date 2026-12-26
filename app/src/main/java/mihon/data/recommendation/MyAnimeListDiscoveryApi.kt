@@ -6,6 +6,7 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.network.GET
+import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.parseAs
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import mihon.domain.recommendation.model.UserListStatus
+import okhttp3.FormBody
+import okhttp3.Request
 import tachiyomi.core.common.util.system.logcat
 
 /**
@@ -31,6 +34,50 @@ class MyAnimeListDiscoveryApi(
     suspend fun getUserMangaList(): List<MalUserListEntry> = fetchUserList(isAnime = false)
 
     suspend fun getUserAnimeList(): List<MalUserListEntry> = fetchUserList(isAnime = true)
+
+    suspend fun saveUserMangaEntry(
+        malId: Int,
+        status: UserListStatus,
+        scoreOutOf10: Int?,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val mal = trackerManager.myAnimeList
+        if (!mal.isLoggedIn) {
+            return@withContext Result.failure(IllegalStateException("MyAnimeList not connected"))
+        }
+
+        runCatching {
+            val malStatus = when (status) {
+                UserListStatus.COMPLETED -> "completed"
+                UserListStatus.CURRENT -> "reading"
+                UserListStatus.PAUSED -> "on_hold"
+                UserListStatus.DROPPED -> "dropped"
+                UserListStatus.PLANNING -> "plan_to_read"
+                UserListStatus.REPEATING -> "reading"
+            }
+            val formBody = FormBody.Builder()
+                .add("status", malStatus)
+                .add("is_rereading", (status == UserListStatus.REPEATING).toString())
+                .apply {
+                    if (scoreOutOf10 != null) {
+                        add("score", scoreOutOf10.coerceIn(0, 10).toString())
+                    }
+                }
+                .build()
+            val url = "$BASE_API_URL/manga/$malId/my_list_status"
+            val request = Request.Builder()
+                .url(url)
+                .put(formBody)
+                .build()
+            mal.getAuthenticatedClient().newCall(request).await().use { response ->
+                if (!response.isSuccessful) {
+                    val errorBody = response.body.string().take(180)
+                    throw IllegalStateException("MAL HTTP ${response.code}: $errorBody")
+                }
+            }
+        }.onFailure {
+            logcat(LogPriority.WARN, it) { "MAL: Failed to save manga list status for id=$malId" }
+        }
+    }
 
     suspend fun getMangaDetailsWithRecommendations(malId: Int): MalMangaRecommendationDetail? =
         withContext(Dispatchers.IO) {

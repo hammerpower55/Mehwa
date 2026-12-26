@@ -18,6 +18,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -43,6 +44,9 @@ import mihon.domain.recommendation.model.ConnectedAccounts
 import mihon.domain.recommendation.model.MediaReview
 import mihon.domain.recommendation.model.RecommendedMedia
 import mihon.domain.recommendation.model.ReviewSource
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.Check
+import mihon.icons.materialsymbols.roundedfilled.CheckCircle
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import java.util.Locale
@@ -52,6 +56,7 @@ import java.util.Locale
 fun RecommendationMediaCard(
     media: RecommendedMedia,
     onClick: () -> Unit,
+    onClickMarkRead: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     ElevatedCard(
@@ -195,7 +200,76 @@ fun RecommendationMediaCard(
                         }
                     }
                 }
+
+                if (onClickMarkRead != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        MarkReadActionPill(
+                            isMarkedRead = media.isMarkedRead,
+                            userStarRating = media.userStarRating,
+                            onClick = onClickMarkRead,
+                        )
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+fun MarkReadActionPill(
+    isMarkedRead: Boolean,
+    userStarRating: Double?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val containerColor = if (isMarkedRead) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+    val contentColor = if (isMarkedRead) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val label = when {
+        isMarkedRead && userStarRating != null -> stringResource(
+            MR.strings.recommendations_marked_read_rated,
+            formatStarRating(userStarRating),
+        )
+        isMarkedRead -> stringResource(MR.strings.recommendations_marked_read)
+        else -> stringResource(MR.strings.recommendations_mark_read)
+    }
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor,
+        contentColor = contentColor,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = if (isMarkedRead) {
+                    MaterialSymbols.RoundedFilled.CheckCircle
+                } else {
+                    MaterialSymbols.Rounded.Check
+                },
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }

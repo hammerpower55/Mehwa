@@ -20,6 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -27,10 +28,14 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +65,7 @@ import mihon.domain.recommendation.model.ContentOrigin
 import mihon.domain.recommendation.model.RecommendationFeedMode
 import mihon.domain.recommendation.model.RecommendationSort
 import mihon.domain.recommendation.model.RecommendedMedia
+import mihon.feature.recommendation.components.MarkReadRatingDialog
 import mihon.feature.recommendation.components.MediaReviewCard
 import mihon.feature.recommendation.components.RecommendationMediaCard
 import mihon.feature.recommendation.components.TrackerAccountsBanner
@@ -67,6 +73,9 @@ import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.Sort
 import mihon.icons.materialsymbols.rounded.Person
 import mihon.icons.materialsymbols.rounded.Refresh
+import mihon.icons.materialsymbols.roundedfilled.Visibility
+import mihon.icons.materialsymbols.roundedfilled.VisibilityOff
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
@@ -79,7 +88,14 @@ fun RecommendationsTab() {
     val viewModel = metroViewModel<RecommendationsViewModel>()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        viewModel.feedbackEvents.collect { event ->
+            snackbarHostState.showSnackbar(context.stringResource(event.toStringResource()))
+        }
+    }
 
     ResultEffect<Unit>(resultKey = TopLevelRoute.Recommendations.reselectEventKey) {
         scope.launch { listState.animateScrollToItem(0) }
@@ -107,6 +123,7 @@ fun RecommendationsTab() {
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = { scrollBehavior ->
             SearchToolbar(
                 titleContent = {
@@ -156,10 +173,10 @@ fun RecommendationsTab() {
 
             FeedModeChipsRow(
                 selectedMode = state.feedMode,
+                showAlreadyRead = state.showAlreadyRead,
                 onSelectMode = viewModel::selectFeedMode,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                onToggleShowAlreadyRead = viewModel::toggleShowAlreadyRead,
+                modifier = Modifier.fillMaxWidth(),
             )
 
             if (state.feedMode != RecommendationFeedMode.REVIEWS) {
@@ -208,6 +225,9 @@ fun RecommendationsTab() {
                         state = state,
                         listState = listState,
                         onClickMedia = openDetails,
+                        onClickMarkRead = { media ->
+                            viewModel.showDialog(RecommendationsViewModel.Dialog.MarkRead(media))
+                        },
                         onConnectAniList = connectAniList,
                         onConnectMyAnimeList = connectMyAnimeList,
                         onLoadMore = viewModel::loadMore,
@@ -217,7 +237,7 @@ fun RecommendationsTab() {
         }
     }
 
-    when (state.dialog) {
+    when (val dialog = state.dialog) {
         RecommendationsViewModel.Dialog.Sort -> {
             SortSelectionDialog(
                 currentSort = state.sort,
@@ -238,6 +258,17 @@ fun RecommendationsTab() {
                     viewModel.showDialog(null)
                     connectMyAnimeList()
                 },
+                onDismiss = { viewModel.showDialog(null) },
+            )
+        }
+        is RecommendationsViewModel.Dialog.MarkRead -> {
+            MarkReadRatingDialog(
+                media = dialog.media,
+                accounts = state.accounts,
+                onSave = { status, starRating ->
+                    viewModel.markMediaRead(dialog.media, status, starRating)
+                },
+                onUnmark = { viewModel.unmarkMediaRead(dialog.media) },
                 onDismiss = { viewModel.showDialog(null) },
             )
         }
@@ -284,11 +315,14 @@ private fun OriginToggleRow(
 @Composable
 private fun FeedModeChipsRow(
     selectedMode: RecommendationFeedMode,
+    showAlreadyRead: Boolean,
     onSelectMode: (RecommendationFeedMode) -> Unit,
+    onToggleShowAlreadyRead: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    LazyRow(
         modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val modes = listOf(
@@ -296,12 +330,32 @@ private fun FeedModeChipsRow(
             RecommendationFeedMode.BROWSE to MR.strings.recommendations_mode_browse,
             RecommendationFeedMode.REVIEWS to MR.strings.recommendations_mode_reviews,
         )
-        modes.forEach { (mode, labelRes) ->
+        items(modes, key = { it.first.name }) { (mode, labelRes) ->
             FilterChip(
                 selected = selectedMode == mode,
                 onClick = { onSelectMode(mode) },
                 label = { Text(text = stringResource(labelRes)) },
             )
+        }
+        if (selectedMode != RecommendationFeedMode.REVIEWS) {
+            item(key = "show_read_toggle") {
+                FilterChip(
+                    selected = showAlreadyRead,
+                    onClick = onToggleShowAlreadyRead,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (showAlreadyRead) {
+                                MaterialSymbols.RoundedFilled.Visibility
+                            } else {
+                                MaterialSymbols.RoundedFilled.VisibilityOff
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    label = { Text(text = stringResource(MR.strings.recommendations_show_read)) },
+                )
+            }
         }
     }
 }
@@ -339,6 +393,7 @@ private fun MediaFeedList(
     state: RecommendationsViewModel.State,
     listState: LazyListState,
     onClickMedia: (RecommendedMedia) -> Unit,
+    onClickMarkRead: (RecommendedMedia) -> Unit,
     onConnectAniList: () -> Unit,
     onConnectMyAnimeList: () -> Unit,
     onLoadMore: () -> Unit,
@@ -383,6 +438,7 @@ private fun MediaFeedList(
                 RecommendationMediaCard(
                     media = media,
                     onClick = { onClickMedia(media) },
+                    onClickMarkRead = { onClickMarkRead(media) },
                 )
             }
 

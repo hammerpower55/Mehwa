@@ -11,6 +11,7 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.dataOrElse
 import eu.kanade.tachiyomi.network.interceptor.rateLimit
 import kotlinx.coroutines.Dispatchers
+import logcat.LogPriority
 import mihon.domain.recommendation.model.ContentOrigin
 import mihon.domain.recommendation.model.MediaReview
 import mihon.domain.recommendation.model.RecommendationPage
@@ -29,6 +30,7 @@ import mihon.graphql.anilist.AniListDiscoveryByMalIdsQuery
 import mihon.graphql.anilist.AniListDiscoveryDetailsQuery
 import mihon.graphql.anilist.AniListDiscoveryOriginReviewsQuery
 import mihon.graphql.anilist.AniListDiscoveryReviewsQuery
+import mihon.graphql.anilist.AniListSaveMediaEntryMutation
 import mihon.graphql.anilist.AniListSeedRelationsBatchQuery
 import mihon.graphql.anilist.AniListUserMediaListsQuery
 import mihon.graphql.anilist.fragment.DiscoveryMediaCardFragment
@@ -38,6 +40,7 @@ import mihon.graphql.anilist.type.MediaListStatus
 import mihon.graphql.anilist.type.MediaRelation
 import mihon.graphql.anilist.type.MediaSort
 import mihon.graphql.anilist.type.MediaType
+import tachiyomi.core.common.util.system.logcat
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -478,6 +481,50 @@ class AniListDiscoveryApi(
             RecommendationSort.MOST_FAVORITED -> listOf(MediaSort.FAVOURITES_DESC, MediaSort.SCORE_DESC)
             RecommendationSort.NEWEST -> listOf(MediaSort.START_DATE_DESC, MediaSort.POPULARITY_DESC)
         }
+    }
+
+    suspend fun saveUserMediaEntry(
+        anilistId: Int,
+        status: UserListStatus,
+        scoreOutOf100: Int?,
+    ): Result<Unit> {
+        if (!trackerManager.aniList.isLoggedIn) {
+            return Result.failure(IllegalStateException("AniList not connected"))
+        }
+
+        return runCatching {
+            val response = authClient
+                .mutation(
+                    AniListSaveMediaEntryMutation(
+                        mediaId = anilistId,
+                        status = status.toAniListStatus(),
+                        scoreRaw = Optional.presentIfNotNull(scoreOutOf100?.coerceIn(0, 100)),
+                    ),
+                )
+                .execute()
+
+            if (response.exception != null) {
+                throw response.exception!!
+            }
+            if (response.hasErrors()) {
+                val msg = response.errors?.firstOrNull()?.message ?: "AniList GraphQL error"
+                throw IllegalStateException(msg)
+            }
+            if (response.data?.SaveMediaListEntry?.id == null) {
+                throw IllegalStateException("AniList did not return saved entry")
+            }
+        }.onFailure {
+            logcat(LogPriority.WARN, it) { "AniList Discovery: Failed to save entry for mediaId=$anilistId" }
+        }
+    }
+
+    private fun UserListStatus.toAniListStatus(): MediaListStatus = when (this) {
+        UserListStatus.CURRENT -> MediaListStatus.CURRENT
+        UserListStatus.COMPLETED -> MediaListStatus.COMPLETED
+        UserListStatus.PAUSED -> MediaListStatus.PAUSED
+        UserListStatus.DROPPED -> MediaListStatus.DROPPED
+        UserListStatus.PLANNING -> MediaListStatus.PLANNING
+        UserListStatus.REPEATING -> MediaListStatus.REPEATING
     }
 
     private fun mapAniListStatus(status: MediaListStatus?): UserListStatus = when (status) {

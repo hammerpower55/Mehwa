@@ -268,6 +268,94 @@ class RecommendationEngineTest {
         ranked.first().matchReasons shouldContain "On your Plan to Read list"
     }
 
+    @Test
+    fun `includes already read titles with status and star rating when includeAlreadyRead is enabled`() {
+        val alreadyRead = media(id = 60, title = "Solo Leveling", origin = "KR", genres = listOf("Action"))
+        val unread = media(id = 61, title = "The Beginning After The End", origin = "KR", genres = listOf("Action"))
+
+        val history = listOf(
+            UserMediaEntry(
+                anilistId = 60,
+                malId = null,
+                title = "Solo Leveling",
+                isAnime = false,
+                status = UserListStatus.COMPLETED,
+                scoreOutOf100 = 90.0,
+                genres = listOf("Action"),
+                tags = emptyList(),
+            ),
+        )
+
+        val hiddenByDefault = RecommendationEngine.rankPersonalized(
+            userEntries = history,
+            catalogCandidates = listOf(alreadyRead, unread),
+            originFilter = ContentOrigin.MANHWA,
+            includeAlreadyRead = false,
+        )
+        hiddenByDefault.map { it.anilistId } shouldBe listOf(61)
+
+        val shownWhenEnabled = RecommendationEngine.rankPersonalized(
+            userEntries = history,
+            catalogCandidates = listOf(alreadyRead, unread),
+            originFilter = ContentOrigin.MANHWA,
+            includeAlreadyRead = true,
+        )
+        shownWhenEnabled.map { it.anilistId } shouldContain 60
+        val readItem = shownWhenEnabled.first { it.anilistId == 60 }
+        readItem.isMarkedRead shouldBe true
+        readItem.userStatus shouldBe UserListStatus.COMPLETED
+        readItem.userStarRating shouldBe 4.5
+    }
+
+    @Test
+    fun `star ratings on newly marked read titles shift taste ranking`() {
+        val mysteryCandidate = media(
+            id = 70,
+            title = "Mystery Masterpiece",
+            origin = "KR",
+            genres = listOf("Mystery"),
+            score = 80,
+        )
+        val sportsCandidate = media(
+            id = 71,
+            title = "Sports Showdown",
+            origin = "KR",
+            genres = listOf("Sports"),
+            score = 80,
+        )
+
+        val history = listOf(
+            UserMediaEntry(
+                anilistId = 700,
+                malId = null,
+                title = "Loved Mystery",
+                isAnime = false,
+                status = UserListStatus.COMPLETED,
+                scoreOutOf100 = 100.0,
+                genres = listOf("Mystery"),
+                tags = emptyList(),
+            ),
+            UserMediaEntry(
+                anilistId = 701,
+                malId = null,
+                title = "Disliked Sports",
+                isAnime = false,
+                status = UserListStatus.COMPLETED,
+                scoreOutOf100 = 20.0,
+                genres = listOf("Sports"),
+                tags = emptyList(),
+            ),
+        )
+
+        val ranked = RecommendationEngine.rankPersonalized(
+            userEntries = history,
+            catalogCandidates = listOf(sportsCandidate, mysteryCandidate),
+            originFilter = ContentOrigin.MANHWA,
+        )
+
+        ranked.first().anilistId shouldBe 70
+    }
+
     private fun media(
         id: Int,
         title: String,

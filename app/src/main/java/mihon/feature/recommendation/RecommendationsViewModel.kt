@@ -10,24 +10,33 @@ import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import logcat.LogPriority
+import mihon.data.recommendation.RecommendationPreferences
 import mihon.domain.recommendation.interactor.BrowseRecommendations
 import mihon.domain.recommendation.interactor.GetCommunityReviews
 import mihon.domain.recommendation.interactor.GetPersonalizedRecommendations
+import mihon.domain.recommendation.interactor.MarkRecommendationRead
 import mihon.domain.recommendation.interactor.ObserveConnectedRecommendationAccounts
+import mihon.domain.recommendation.interactor.ObserveReadRecommendations
+import mihon.domain.recommendation.interactor.UnmarkRecommendationRead
 import mihon.domain.recommendation.model.ConnectedAccounts
 import mihon.domain.recommendation.model.ContentOrigin
+import mihon.domain.recommendation.model.LocalReadEntry
 import mihon.domain.recommendation.model.MediaReview
 import mihon.domain.recommendation.model.RecommendationFeedMode
 import mihon.domain.recommendation.model.RecommendationSort
 import mihon.domain.recommendation.model.RecommendedMedia
+import mihon.domain.recommendation.model.UserListStatus
 import tachiyomi.core.common.util.system.logcat
 
 @Inject
@@ -38,15 +47,25 @@ class RecommendationsViewModel(
     private val browseRecommendations: BrowseRecommendations,
     private val getPersonalizedRecommendations: GetPersonalizedRecommendations,
     private val getCommunityReviews: GetCommunityReviews,
+    private val markRecommendationRead: MarkRecommendationRead,
+    private val unmarkRecommendationRead: UnmarkRecommendationRead,
+    private val observeReadRecommendations: ObserveReadRecommendations,
+    private val recommendationPreferences: RecommendationPreferences,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(State())
+    private val _state = MutableStateFlow(
+        State(showAlreadyRead = recommendationPreferences.showAlreadyRead.get()),
+    )
     val state: StateFlow<State> = _state.asStateFlow()
+
+    private val _feedbackEvents = Channel<ReadFeedbackEvent>(Channel.BUFFERED)
+    val feedbackEvents: Flow<ReadFeedbackEvent> = _feedbackEvents.receiveAsFlow()
 
     private var activeLoadJob: Job? = null
     private var searchDebounceJob: Job? = null
+    private var readEntries: List<LocalReadEntry> = emptyList()
 
-    private val personalizedByOrigin = mutableMapOf<ContentOrigin, List<RecommendedMedia>>()
+    private val personalizedByKey = mutableMapOf<String, List<RecommendedMedia>>()
     private val browseByKey = mutableMapOf<String, CachedMediaList>()
     private val reviewsByOrigin = mutableMapOf<ContentOrigin, CachedReviewList>()
 
@@ -64,6 +83,30 @@ class RecommendationsViewModel(
 
     init {
         viewModelScope.launch {
+            observeReadRecommendations.subscribe().collect { entries ->
+                readEntries = entries
+                reapplyVisibleMediaFilter()
+            }
+        }
+
+        viewModelScope.launch {
+            recommendationPreferences.showAlreadyRead.changes()
+                .distinctUntilChanged()
+                .collect { showRead ->
+                    val changed = _state.value.showAlreadyRead != showRead
+                    _state.update { it.copy(showAlreadyRead = showRead) }
+                    if (changed) {
+                        reapplyVisibleMediaFilter()
+                        if (_state.value.feedMode == RecommendationFeedMode.FOR_YOU &&
+                            _state.value.searchQuery.isNullOrBlank()
+                        ) {
+                            loadCurrentFeed(forceRefresh = false)
+                        }
+                    }
+                }
+        }
+
+        viewModelScope.launch {
             var initialized = false
             observeConnectedAccounts.subscribe()
                 .distinctUntilChanged()
@@ -74,12 +117,65 @@ class RecommendationsViewModel(
                         initialized = true
                         loadCurrentFeed(forceRefresh = false)
                     } else if (previous != accounts) {
-                        personalizedByOrigin.clear()
+                        personalizedByKey.clear()
                         if (_state.value.feedMode == RecommendationFeedMode.FOR_YOU) {
                             loadCurrentFeed(forceRefresh = true)
                         }
                     }
                 }
+        }
+    }
+
+    fun toggleShowAlreadyRead() {
+        val next = !_state.value.showAlreadyRead
+        recommendationPreferences.showAlreadyRead.set(next)
+    }
+
+    fun markMediaRead(
+        media: RecommendedMedia,
+        status: UserListStatus,
+        starRating: Double?,
+    ) {
+        _state.update { it.copy(dialog = null) }
+        val accounts = _state.value.accounts
+        viewModelScope.launch {
+            try {
+                val result = markRecommendationRead.await(
+                    media = media,
+                    status = status,
+                    starRating = starRating,
+                )
+                personalizedByKey.clear()
+                _feedbackEvents.trySend(result.toFeedbackEvent(accounts, hasMalId = media.malId != null))
+                if (_state.value.feedMode == RecommendationFeedMode.FOR_YOU &&
+                    _state.value.searchQuery.isNullOrBlank()
+                ) {
+                    loadCurrentFeed(forceRefresh = false)
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                logcat(LogPriority.ERROR, e) { "Recommendations: Failed to mark media read" }
+                _feedbackEvents.trySend(ReadFeedbackEvent.SAVED_PARTIAL_ERROR)
+            }
+        }
+    }
+
+    fun unmarkMediaRead(media: RecommendedMedia) {
+        _state.update { it.copy(dialog = null) }
+        viewModelScope.launch {
+            try {
+                unmarkRecommendationRead.await(media.anilistId)
+                personalizedByKey.clear()
+                _feedbackEvents.trySend(ReadFeedbackEvent.UNMARKED)
+                if (_state.value.feedMode == RecommendationFeedMode.FOR_YOU &&
+                    _state.value.searchQuery.isNullOrBlank()
+                ) {
+                    loadCurrentFeed(forceRefresh = false)
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                logcat(LogPriority.ERROR, e) { "Recommendations: Failed to unmark media read" }
+            }
         }
     }
 
@@ -127,10 +223,15 @@ class RecommendationsViewModel(
         }
         val current = _state.value
         if (current.feedMode == RecommendationFeedMode.FOR_YOU && current.searchQuery.isNullOrBlank()) {
-            val base = personalizedByOrigin[current.origin] ?: current.rawPersonalizedItems
+            val base = personalizedByKey[personalizedKey(current.origin, current.showAlreadyRead)]
+                ?: current.rawPersonalizedItems
             _state.update {
                 it.copy(
-                    mediaItems = applyGenreAndSort(base, current.selectedGenre, sort),
+                    mediaItems = transformVisibleMedia(
+                        items = applyGenreAndSort(base, current.selectedGenre, sort),
+                        showAlreadyRead = current.showAlreadyRead,
+                        isSearching = false,
+                    ),
                     isLoading = false,
                     isRefreshing = false,
                 )
@@ -139,9 +240,16 @@ class RecommendationsViewModel(
         }
 
         // Re-sort currently visible items immediately (0ms), then fetch exact server-ordered page in background.
-        if (current.mediaItems.isNotEmpty()) {
+        if (current.rawMediaItems.isNotEmpty()) {
+            val isSearching = !current.searchQuery.isNullOrBlank()
             _state.update {
-                it.copy(mediaItems = applyGenreAndSort(current.mediaItems, current.selectedGenre, sort))
+                it.copy(
+                    mediaItems = transformVisibleMedia(
+                        items = applyGenreAndSort(current.rawMediaItems, current.selectedGenre, sort),
+                        showAlreadyRead = current.showAlreadyRead,
+                        isSearching = isSearching,
+                    ),
+                )
             }
         }
         loadCurrentFeed(forceRefresh = false)
@@ -163,13 +271,18 @@ class RecommendationsViewModel(
         }
 
         val current = _state.value
+        val isSearching = !current.searchQuery.isNullOrBlank()
         // Instant 0ms local filtering when in For You mode with cached personalized items.
-        if (nextMode == RecommendationFeedMode.FOR_YOU && current.searchQuery.isNullOrBlank()) {
-            val base = personalizedByOrigin[current.origin]
+        if (nextMode == RecommendationFeedMode.FOR_YOU && !isSearching) {
+            val base = personalizedByKey[personalizedKey(current.origin, current.showAlreadyRead)]
             if (base != null) {
                 _state.update {
                     it.copy(
-                        mediaItems = applyGenreAndSort(base, nextGenre, current.sort),
+                        mediaItems = transformVisibleMedia(
+                            items = applyGenreAndSort(base, nextGenre, current.sort),
+                            showAlreadyRead = current.showAlreadyRead,
+                            isSearching = false,
+                        ),
                         isLoading = false,
                         isRefreshing = false,
                     )
@@ -182,10 +295,15 @@ class RecommendationsViewModel(
         val baseBrowseKey = browseKey(current.origin, current.sort, current.searchQuery, null)
         val cachedBase = browseByKey[baseBrowseKey]
         if (cachedBase != null) {
-            val instantFiltered = applyGenreAndSort(cachedBase.items, nextGenre, current.sort)
+            val instantFiltered = transformVisibleMedia(
+                items = applyGenreAndSort(cachedBase.items, nextGenre, current.sort),
+                showAlreadyRead = current.showAlreadyRead,
+                isSearching = isSearching,
+            )
             if (instantFiltered.isNotEmpty()) {
                 _state.update {
                     it.copy(
+                        rawMediaItems = applyGenreAndSort(cachedBase.items, nextGenre, current.sort),
                         mediaItems = instantFiltered,
                         isLoading = false,
                     )
@@ -216,7 +334,7 @@ class RecommendationsViewModel(
 
     fun refresh() {
         val current = _state.value
-        personalizedByOrigin.remove(current.origin)
+        personalizedByKey.clear()
         browseByKey.remove(browseKey(current.origin, current.sort, current.searchQuery, current.selectedGenre))
         reviewsByOrigin.remove(current.origin)
         loadCurrentFeed(forceRefresh = true)
@@ -258,16 +376,22 @@ class RecommendationsViewModel(
                         genre = current.selectedGenre,
                         page = nextPage,
                     )
-                    val merged = (current.mediaItems + result.items).distinctBy { m -> m.anilistId }
+                    val mergedRaw = (current.rawMediaItems + result.items).distinctBy { m -> m.anilistId }
                     val key = browseKey(current.origin, current.sort, current.searchQuery, current.selectedGenre)
                     browseByKey[key] = CachedMediaList(
-                        items = merged,
+                        items = mergedRaw,
                         currentPage = result.currentPage,
                         hasNextPage = result.hasNextPage,
                     )
+                    val isSearching = !current.searchQuery.isNullOrBlank()
                     _state.update {
                         it.copy(
-                            mediaItems = merged,
+                            rawMediaItems = mergedRaw,
+                            mediaItems = transformVisibleMedia(
+                                items = mergedRaw,
+                                showAlreadyRead = it.showAlreadyRead,
+                                isSearching = isSearching,
+                            ),
                             currentPage = result.currentPage,
                             hasNextPage = result.hasNextPage,
                             isLoadingMore = false,
@@ -286,22 +410,50 @@ class RecommendationsViewModel(
         _state.update { it.copy(dialog = dialog) }
     }
 
+    private fun reapplyVisibleMediaFilter() {
+        _state.update { current ->
+            val isSearching = !current.searchQuery.isNullOrBlank()
+            val base = if (current.feedMode == RecommendationFeedMode.FOR_YOU && !isSearching) {
+                applyGenreAndSort(current.rawPersonalizedItems, current.selectedGenre, current.sort)
+            } else {
+                current.rawMediaItems
+            }
+            if (base.isEmpty()) {
+                current
+            } else {
+                current.copy(
+                    mediaItems = transformVisibleMedia(
+                        items = base,
+                        showAlreadyRead = current.showAlreadyRead,
+                        isSearching = isSearching,
+                    ),
+                )
+            }
+        }
+    }
+
     private fun loadCurrentFeed(forceRefresh: Boolean) {
         activeLoadJob?.cancel()
         val current = _state.value
         val activeSearch = current.searchQuery?.trim()?.takeIf { it.isNotEmpty() }
+        val isSearching = activeSearch != null
 
         // Serve instant cached data when available without hitting the network again.
         if (!forceRefresh) {
             when {
-                activeSearch != null || current.feedMode == RecommendationFeedMode.BROWSE -> {
+                isSearching || current.feedMode == RecommendationFeedMode.BROWSE -> {
                     val key = browseKey(current.origin, current.sort, activeSearch, current.selectedGenre)
                     browseByKey[key]?.let { cached ->
                         _state.update {
                             it.copy(
                                 isLoading = false,
                                 isRefreshing = false,
-                                mediaItems = cached.items,
+                                rawMediaItems = cached.items,
+                                mediaItems = transformVisibleMedia(
+                                    items = cached.items,
+                                    showAlreadyRead = it.showAlreadyRead,
+                                    isSearching = isSearching,
+                                ),
                                 currentPage = cached.currentPage,
                                 hasNextPage = cached.hasNextPage,
                                 error = null,
@@ -311,13 +463,17 @@ class RecommendationsViewModel(
                     }
                 }
                 current.feedMode == RecommendationFeedMode.FOR_YOU -> {
-                    personalizedByOrigin[current.origin]?.let { cached ->
+                    personalizedByKey[personalizedKey(current.origin, current.showAlreadyRead)]?.let { cached ->
                         _state.update {
                             it.copy(
                                 isLoading = false,
                                 isRefreshing = false,
                                 rawPersonalizedItems = cached,
-                                mediaItems = applyGenreAndSort(cached, current.selectedGenre, current.sort),
+                                mediaItems = transformVisibleMedia(
+                                    items = applyGenreAndSort(cached, current.selectedGenre, current.sort),
+                                    showAlreadyRead = it.showAlreadyRead,
+                                    isSearching = false,
+                                ),
                                 currentPage = 1,
                                 hasNextPage = false,
                                 error = null,
@@ -344,7 +500,7 @@ class RecommendationsViewModel(
             }
         }
 
-        val hasVisibleContent = if (current.feedMode == RecommendationFeedMode.REVIEWS && activeSearch == null) {
+        val hasVisibleContent = if (current.feedMode == RecommendationFeedMode.REVIEWS && !isSearching) {
             current.reviewItems.isNotEmpty()
         } else {
             current.mediaItems.isNotEmpty()
@@ -362,7 +518,7 @@ class RecommendationsViewModel(
 
             try {
                 when {
-                    activeSearch != null || current.feedMode == RecommendationFeedMode.BROWSE -> {
+                    isSearching || current.feedMode == RecommendationFeedMode.BROWSE -> {
                         val page = browseRecommendations.await(
                             origin = current.origin,
                             sort = current.sort,
@@ -380,7 +536,12 @@ class RecommendationsViewModel(
                             it.copy(
                                 isLoading = false,
                                 isRefreshing = false,
-                                mediaItems = page.items,
+                                rawMediaItems = page.items,
+                                mediaItems = transformVisibleMedia(
+                                    items = page.items,
+                                    showAlreadyRead = it.showAlreadyRead,
+                                    isSearching = isSearching,
+                                ),
                                 currentPage = page.currentPage,
                                 hasNextPage = page.hasNextPage,
                                 error = null,
@@ -389,17 +550,23 @@ class RecommendationsViewModel(
                     }
 
                     current.feedMode == RecommendationFeedMode.FOR_YOU -> {
+                        val includeRead = _state.value.showAlreadyRead
                         val items = getPersonalizedRecommendations.await(
                             origin = current.origin,
+                            includeAlreadyRead = includeRead,
                             forceRefresh = forceRefresh,
                         )
-                        personalizedByOrigin[current.origin] = items
+                        personalizedByKey[personalizedKey(current.origin, includeRead)] = items
                         _state.update {
                             it.copy(
                                 isLoading = false,
                                 isRefreshing = false,
                                 rawPersonalizedItems = items,
-                                mediaItems = applyGenreAndSort(items, current.selectedGenre, it.sort),
+                                mediaItems = transformVisibleMedia(
+                                    items = applyGenreAndSort(items, current.selectedGenre, it.sort),
+                                    showAlreadyRead = it.showAlreadyRead,
+                                    isSearching = false,
+                                ),
                                 currentPage = 1,
                                 hasNextPage = false,
                                 error = null,
@@ -443,6 +610,19 @@ class RecommendationsViewModel(
         }
     }
 
+    private fun transformVisibleMedia(
+        items: List<RecommendedMedia>,
+        showAlreadyRead: Boolean,
+        isSearching: Boolean,
+    ): List<RecommendedMedia> {
+        return applyReadOverlay(
+            items = items,
+            readEntries = readEntries,
+            showAlreadyRead = showAlreadyRead,
+            isSearching = isSearching,
+        )
+    }
+
     private fun applyGenreAndSort(
         items: List<RecommendedMedia>,
         genre: String?,
@@ -463,6 +643,10 @@ class RecommendationsViewModel(
         }
     }
 
+    private fun personalizedKey(origin: ContentOrigin, showAlreadyRead: Boolean): String {
+        return "${origin.name}:$showAlreadyRead"
+    }
+
     private fun browseKey(
         origin: ContentOrigin,
         sort: RecommendationSort,
@@ -473,6 +657,7 @@ class RecommendationsViewModel(
     sealed interface Dialog {
         data object Sort : Dialog
         data object Accounts : Dialog
+        data class MarkRead(val media: RecommendedMedia) : Dialog
     }
 
     @Immutable
@@ -482,6 +667,7 @@ class RecommendationsViewModel(
         val sort: RecommendationSort = RecommendationSort.BEST_MATCH,
         val selectedGenre: String? = null,
         val searchQuery: String? = null,
+        val showAlreadyRead: Boolean = false,
         val accounts: ConnectedAccounts = ConnectedAccounts(
             aniListConnected = false,
             aniListUsername = null,
@@ -494,6 +680,7 @@ class RecommendationsViewModel(
         val currentPage: Int = 1,
         val hasNextPage: Boolean = false,
         val rawPersonalizedItems: List<RecommendedMedia> = emptyList(),
+        val rawMediaItems: List<RecommendedMedia> = emptyList(),
         val mediaItems: List<RecommendedMedia> = emptyList(),
         val reviewItems: List<MediaReview> = emptyList(),
         val error: String? = null,

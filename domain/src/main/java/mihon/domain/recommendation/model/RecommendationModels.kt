@@ -1,6 +1,7 @@
 package mihon.domain.recommendation.model
 
 import androidx.compose.runtime.Immutable
+import kotlinx.serialization.Serializable
 
 enum class ContentOrigin(
     val countryCode: String?,
@@ -114,6 +115,9 @@ data class RecommendedMedia(
     val rating: AccurateRating,
     val matchPercent: Int? = null,
     val matchReasons: List<String> = emptyList(),
+    val isMarkedRead: Boolean = false,
+    val userStatus: UserListStatus? = null,
+    val userStarRating: Double? = null,
     val siteUrl: String?,
     val malUrl: String?,
 )
@@ -151,6 +155,7 @@ data class ConnectedAccounts(
         get() = aniListConnected || myAnimeListConnected
 }
 
+@Serializable
 enum class UserListStatus {
     CURRENT,
     COMPLETED,
@@ -159,6 +164,30 @@ enum class UserListStatus {
     PLANNING,
     REPEATING,
 }
+
+@Immutable
+@Serializable
+data class LocalReadEntry(
+    val anilistId: Int,
+    val malId: Int? = null,
+    val title: String,
+    val romajiTitle: String? = null,
+    val synonyms: List<String> = emptyList(),
+    val genres: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val status: UserListStatus = UserListStatus.COMPLETED,
+    val starRating: Double? = null,
+    val updatedAtEpochMillis: Long = 0L,
+)
+
+@Immutable
+data class ReadSyncResult(
+    val savedLocally: Boolean,
+    val syncedToAniList: Boolean,
+    val syncedToMyAnimeList: Boolean,
+    val aniListError: String? = null,
+    val myAnimeListError: String? = null,
+)
 
 data class SeedRecommendationCandidate(
     val media: RecommendedMedia,
